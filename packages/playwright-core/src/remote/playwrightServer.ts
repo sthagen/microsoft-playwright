@@ -68,13 +68,6 @@ export class PlaywrightServer {
 
     this._wsServer = new WSServer({
       onRequest: (request, response) => {
-        if (request.method === 'GET' && request.url === '/json') {
-          response.setHeader('Content-Type', 'application/json');
-          response.end(JSON.stringify({
-            wsEndpointPath: this._options.path,
-          }));
-          return;
-        }
         response.end('Running');
       },
 
@@ -296,7 +289,7 @@ export class PlaywrightServer {
     const browserType = this._playwright[browserName as 'chromium'];
     const controller = new ProgressController();
     const browser = await controller.run(progress => browserType.launch(progress, launchOptions), launchOptions.timeout);
-    this._dontReuseBrowsers.add(browser);
+    this._dontReuse(browser);
     return {
       preLaunchedBrowser: browser,
       socksProxy,

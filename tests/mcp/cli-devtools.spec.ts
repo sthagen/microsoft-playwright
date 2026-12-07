@@ -47,6 +47,16 @@ test('console --clear', async ({ cli, server }) => {
   expect(output).not.toContain('log-level');
 });
 
+test('console --all', async ({ cli, server }) => {
+  await cli('open', server.PREFIX);
+  await cli('eval', 'console.log("before-navigation")');
+  await cli('goto', server.PREFIX);
+  const { output: defaultOutput } = await cli('console');
+  expect(defaultOutput).not.toContain('before-navigation');
+  const { output } = await cli('console', '--all');
+  expect(output).toContain('before-navigation');
+});
+
 test('requests', async ({ cli, server }) => {
   await cli('open', server.PREFIX);
   await cli('eval', '() => fetch("/hello-world")');
@@ -81,6 +91,16 @@ test('requests --clear', async ({ cli, server }) => {
   await cli('requests', '--clear');
   const { output } = await cli('requests');
   expect(output).not.toContain(`${server.PREFIX}/hello-world`);
+});
+
+test('requests --all', async ({ cli, server }) => {
+  await cli('open', server.PREFIX);
+  await cli('eval', '() => fetch("/hello-world")');
+  await cli('goto', server.PREFIX);
+  const { output: defaultOutput } = await cli('requests');
+  expect(defaultOutput).not.toContain(`${server.PREFIX}/hello-world`);
+  const { output } = await cli('requests', '--all');
+  expect(output).toMatch(new RegExp(String.raw`^\d+\. \[GET\] ${escapeRegExp(`${server.PREFIX}/hello-world`)} => \[200\] OK$`, 'm'));
 });
 
 test('request shows full request and response details', async ({ cli, server }) => {
@@ -188,24 +208,27 @@ test('response-body returns just the body', async ({ cli, server }) => {
   expect(output.trim()).toBe('{"name":"John Doe"}');
 });
 
-test('request with out-of-range index', async ({ cli, server }) => {
+test('request with out-of-range index', { annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright-cli/issues/515' } }, async ({ cli, server }) => {
   await cli('open', server.PREFIX);
   const { output } = await cli('request', '999');
-  expect(output).toContain('Request #999 not found');
+  expect(output).toContain('Request #999 not found. Run requests to see available numbers.');
+  const { output: invalid, exitCode } = await cli('request', '0');
+  expect(invalid).toBe(`### Error\nInvalid arguments for command "request":\n'index' argument: Too small: expected number to be >=1`);
+  expect(exitCode).toBe(1);
 });
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-test('recording-start-stop', async ({ cli, server }) => {
+test('recording-start-stop', { annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright-cli/issues/515' } }, async ({ cli, server }) => {
   server.setContent('/', `<title>Title</title><button>Submit</button>`, 'text/html');
 
   const { snapshot } = await cli('open', server.PREFIX);
   expect(snapshot).toContain(`- button "Submit" [ref=e2]`);
 
   const { output } = await cli('recording-start');
-  expect(output).toContain('Recording started');
+  expect(output).toContain('Recording started. Run recording-stop to retrieve the recorded actions.');
 
   await cli('click', 'e2');
 
@@ -215,6 +238,8 @@ test('recording-start-stop', async ({ cli, server }) => {
 \`\`\`js
 await page.getByRole('button', { name: 'Submit' }).click();
 \`\`\``);
+
+  expect((await cli('recording-stop')).output).toContain('No recording in progress, use recording-start to start one.');
 });
 
 test('tracing-start-stop', async ({ cli, server }, testInfo) => {
@@ -235,7 +260,7 @@ test('tracing-start-stop', async ({ cli, server }, testInfo) => {
   expect(fs.existsSync(testInfo.outputPath('.playwright-cli', 'traces', `trace-${timestamp}.network`))).toBeTruthy();
 });
 
-test('video-start-stop', async ({ cli, server }) => {
+test('video-start-stop', { annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright-cli/issues/540' } }, async ({ cli, server, mcpBrowser }, testInfo) => {
   await cli('open', server.HELLO_WORLD);
   const { output: videoStartOutput } = await cli('video-start', 'recordings/video.webm', '--size=400x300');
   expect(videoStartOutput).toContain('Video recording started.');
@@ -247,6 +272,21 @@ test('video-start-stop', async ({ cli, server }) => {
   expect(tabCloseOutput).toContain(`0: (current) [](${server.EMPTY_PAGE})`);
   const { output: videoStopOutput } = await cli('video-stop');
   expect(videoStopOutput).toContain(`### Result\n- [Video](recordings${path.sep}video.webm)\n- [Video](recordings${path.sep}video-1.webm)`);
+
+  await cli('close');
+  const emptyBrowsersPath = testInfo.outputPath('empty-browsers');
+  await fs.promises.mkdir(emptyBrowsersPath, { recursive: true });
+  await cli('open', server.HELLO_WORLD, {
+    env: {
+      PLAYWRIGHT_BROWSERS_PATH: emptyBrowsersPath,
+      PLAYWRIGHT_MCP_EXECUTABLE_PATH: registry.registry.findExecutable(mcpBrowser)!.executablePath(),
+    },
+  });
+  const { output: missingFfmpegOutput } = await cli('video-start', 'video.webm');
+  expect(missingFfmpegOutput).toContain('FFmpeg is not installed');
+  expect(missingFfmpegOutput).toContain(`expected executable at ${emptyBrowsersPath}`);
+  expect(missingFfmpegOutput).toContain('playwright-cli install-browser ffmpeg');
+  expect(missingFfmpegOutput).not.toContain('npx playwright install ffmpeg');
 });
 
 test('video-start with fps', async ({ cli, server }, testInfo) => {
@@ -354,7 +394,7 @@ test('highlight --hide all', async ({ boundBrowser, cli }) => {
   await expect(page.locator('x-pw-highlight')).toHaveCount(0);
 });
 
-test('highlight --style', async ({ boundBrowser, cli, mcpBrowser }) => {
+test('highlight --style', async ({ boundBrowser, cli }) => {
   const page = await boundBrowser.newPage();
   await page.setContent(`<button>Submit</button>`);
 
@@ -366,13 +406,14 @@ test('highlight --style', async ({ boundBrowser, cli, mcpBrowser }) => {
   const highlight = page.locator('x-pw-highlight');
   await expect(highlight).toBeVisible();
   expect(await highlight.evaluate((el: HTMLElement) => ({
-    outline: el.style.outline,
+    outlineWidth: el.style.outlineWidth,
+    outlineStyle: el.style.outlineStyle,
+    outlineColor: el.style.outlineColor,
     backgroundColor: el.style.backgroundColor,
-  }))).toEqual(mcpBrowser === 'webkit' ? {
-    outline: '3px solid rgb(255, 0, 0)',
-    backgroundColor: 'rgba(0, 255, 0, 0.25)',
-  } : {
-    outline: 'rgb(255, 0, 0) solid 3px',
+  }))).toEqual({
+    outlineWidth: '3px',
+    outlineStyle: 'solid',
+    outlineColor: 'rgb(255, 0, 0)',
     backgroundColor: 'rgba(0, 255, 0, 0.25)',
   });
 });

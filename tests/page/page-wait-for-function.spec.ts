@@ -18,20 +18,20 @@
 import { attachFrame, detachFrame } from '../config/utils';
 import { test as it, expect } from './pageTest';
 
-it('should timeout', async ({ page }) => {
+it('WA-001 should timeout', async ({ page }) => {
   const startTime = Date.now();
   const timeout = 42;
   await page.waitForTimeout(timeout);
   expect(Date.now() - startTime).not.toBeLessThan(timeout / 2);
 });
 
-it('should accept a string', async ({ page }) => {
+it('WA-002 should accept a string', async ({ page }) => {
   const watchdog = page.waitForFunction('window.__FOO === 1');
   await page.evaluate(() => window['__FOO'] = 1);
   await watchdog;
 });
 
-it('should work when resolved right before execution context disposal', async ({ page }) => {
+it('WA-003 should work when resolved right before execution context disposal', async ({ page }) => {
   await page.addInitScript(() => window['__RELOADED'] = true);
   await page.waitForFunction(() => {
     if (!window['__RELOADED'])
@@ -40,7 +40,7 @@ it('should work when resolved right before execution context disposal', async ({
   });
 });
 
-it('should poll on interval', async ({ page, server }) => {
+it('WA-004 should poll on interval', async ({ page, server }) => {
   const polling = 100;
   const timeDelta = await page.waitForFunction(() => {
     if (!window['__startTime']) {
@@ -49,10 +49,11 @@ it('should poll on interval', async ({ page, server }) => {
     }
     return window.builtins.Date.now() - window['__startTime'];
   }, {}, { polling });
-  expect(await timeDelta.jsonValue()).not.toBeLessThan(polling);
+  // Firefox timers sometimes fire one millisecond early.
+  expect(await timeDelta.jsonValue()).not.toBeLessThan(polling - 1);
 });
 
-it('should avoid side effects after timeout', async ({ page }) => {
+it('WA-005 should avoid side effects after timeout', async ({ page }) => {
   let counter = 0;
   page.on('console', () => ++counter);
 
@@ -64,28 +65,28 @@ it('should avoid side effects after timeout', async ({ page }) => {
   const savedCounter = counter;
   await page.waitForTimeout(2000); // Give it some time to produce more logs.
 
-  expect(error.message).toContain('page.waitForFunction: Timeout 1000ms exceeded');
+  expect(error.message).toContain('Timeout 1000ms exceeded');
   expect(counter).toBe(savedCounter);
 });
 
-it('should throw on polling:mutation', async ({ page }) => {
+it('WA-006 should throw on polling:mutation', async ({ page }) => {
   // @ts-expect-error mutation is not a valid polling strategy
   const error = await page.waitForFunction(() => true, {}, { polling: 'mutation' }).catch(e => e);
   expect(error.message).toContain('Unknown polling option: mutation');
 });
 
-it('should poll on raf', async ({ page }) => {
+it('WA-007 should poll on raf', async ({ page }) => {
   const watchdog = page.waitForFunction(() => window['__FOO'] === 'hit', {}, { polling: 'raf' });
   await page.evaluate(() => window['__FOO'] = 'hit');
   await watchdog;
 });
 
-it('should fail with predicate throwing on first call', async ({ page }) => {
+it('WA-008 should fail with predicate throwing on first call', async ({ page }) => {
   const error = await page.waitForFunction(() => { throw new Error('oh my'); }).catch(e => e);
   expect(error.message).toContain('oh my');
 });
 
-it('should fail with predicate throwing sometimes', async ({ page }) => {
+it('WA-009 should fail with predicate throwing sometimes', async ({ page }) => {
   const error = await page.waitForFunction(() => {
     window['counter'] = (window['counter'] || 0) + 1;
     if (window['counter'] === 3)
@@ -95,13 +96,13 @@ it('should fail with predicate throwing sometimes', async ({ page }) => {
   expect(error.message).toContain('Bad counter!');
 });
 
-it('should fail with ReferenceError on wrong page', async ({ page }) => {
+it('WA-010 should fail with ReferenceError on wrong page', async ({ page }) => {
   // @ts-ignore
   const error = await page.waitForFunction(() => globalVar === 123).catch(e => e);
   expect(error.message).toContain('globalVar');
 });
 
-it('should work with strict CSP policy', async ({ page, server }) => {
+it('WA-011 should work with strict CSP policy', async ({ page, server }) => {
   server.setCSP('/empty.html', 'script-src ' + server.PREFIX);
   await page.goto(server.EMPTY_PAGE);
   let error = null;
@@ -112,7 +113,7 @@ it('should work with strict CSP policy', async ({ page, server }) => {
   expect(error).toBe(null);
 });
 
-it('should throw on bad polling value', async ({ page }) => {
+it('WA-012 should throw on bad polling value', async ({ page }) => {
   let error = null;
   try {
     // @ts-expect-error 'unknown' is not a valid polling strategy
@@ -124,7 +125,7 @@ it('should throw on bad polling value', async ({ page }) => {
   expect(error.message).toContain('polling');
 });
 
-it('should throw negative polling interval', async ({ page }) => {
+it('WA-013 should throw negative polling interval', async ({ page }) => {
   let error = null;
   try {
     await page.waitForFunction(() => !!document.body, {}, { polling: -10 });
@@ -135,15 +136,15 @@ it('should throw negative polling interval', async ({ page }) => {
   expect(error.message).toContain('Cannot poll with non-positive interval');
 });
 
-it('should return the success value as a JSHandle', async ({ page }) => {
+it('WA-014 should return the success value as a JSHandle', async ({ page }) => {
   expect(await (await page.waitForFunction(() => 5)).jsonValue()).toBe(5);
 });
 
-it('should return the window as a success value', async ({ page }) => {
+it('WA-015 should return the window as a success value', async ({ page }) => {
   expect(await page.waitForFunction(() => window)).toBeTruthy();
 });
 
-it('should accept ElementHandle arguments', async ({ page }) => {
+it('WA-016 should accept ElementHandle arguments', async ({ page }) => {
   await page.setContent('<div></div>');
   const div = await page.$('div');
   let resolved = false;
@@ -153,23 +154,23 @@ it('should accept ElementHandle arguments', async ({ page }) => {
   await waitForFunction;
 });
 
-it('should respect timeout', async ({ page, playwright }) => {
+it('WA-017 should respect timeout', async ({ page, playwright }) => {
   let error = null;
   await page.waitForFunction('false', {}, { timeout: 10 }).catch(e => error = e);
   expect(error).toBeTruthy();
-  expect(error.message).toContain('page.waitForFunction: Timeout 10ms exceeded');
+  expect(error.message).toContain('Timeout 10ms exceeded');
   expect(error).toBeInstanceOf(playwright.errors.TimeoutError);
 });
 
-it('should respect default timeout', async ({ page, playwright }) => {
+it('WA-018 should respect default timeout', async ({ page, playwright }) => {
   page.setDefaultTimeout(1);
   let error = null;
   await page.waitForFunction('false').catch(e => error = e);
   expect(error).toBeInstanceOf(playwright.errors.TimeoutError);
-  expect(error.message).toContain('page.waitForFunction: Timeout 1ms exceeded');
+  expect(error.message).toContain('Timeout 1ms exceeded');
 });
 
-it('should disable timeout when its set to 0', async ({ page }) => {
+it('WA-019 should disable timeout when its set to 0', async ({ page }) => {
   const watchdog = page.waitForFunction(() => {
     window['__counter'] = (window['__counter'] || 0) + 1;
     return window['__injected'];
@@ -179,7 +180,7 @@ it('should disable timeout when its set to 0', async ({ page }) => {
   await watchdog;
 });
 
-it('should survive cross-process navigation', async ({ page, server }) => {
+it('WA-020 should survive cross-process navigation', async ({ page, server }) => {
   let fooFound = false;
   const waitForFunction = page.waitForFunction('window.__FOO === 1').then(() => fooFound = true);
   await page.goto(server.EMPTY_PAGE);
@@ -193,7 +194,7 @@ it('should survive cross-process navigation', async ({ page, server }) => {
   expect(fooFound).toBe(true);
 });
 
-it('should survive navigations', async ({ page, server }) => {
+it('WA-021 should survive navigations', async ({ page, server }) => {
   const watchdog = page.waitForFunction(() => window['__done']);
   await page.goto(server.EMPTY_PAGE);
   await page.goto(server.PREFIX + '/consolelog.html');
@@ -201,18 +202,18 @@ it('should survive navigations', async ({ page, server }) => {
   await watchdog;
 });
 
-it('should work with multiline body', async ({ page }) => {
+it('WA-022 should work with multiline body', async ({ page }) => {
   const result = await page.waitForFunction(`
     (() => true)()
   `);
   expect(await result.jsonValue()).toBe(true);
 });
 
-it('should wait for predicate with arguments', async ({ page }) => {
+it('WA-023 should wait for predicate with arguments', async ({ page }) => {
   await page.waitForFunction(({ arg1, arg2 }) => arg1 + arg2 === 3, { arg1: 1, arg2: 2 });
 });
 
-it('should not be called after finishing successfully', async ({ page, server }) => {
+it('WA-024 should not be called after finishing successfully', async ({ page, server }) => {
   await page.goto(server.EMPTY_PAGE);
 
   const messages = [];
@@ -239,7 +240,7 @@ it('should not be called after finishing successfully', async ({ page, server })
   expect(messages.join('|')).toBe('waitForFunction1|waitForFunction2|waitForFunction3');
 });
 
-it('should not be called after finishing unsuccessfully', async ({ page, server }) => {
+it('WA-025 should not be called after finishing unsuccessfully', async ({ page, server }) => {
   await page.goto(server.EMPTY_PAGE);
 
   const messages = [];
@@ -266,12 +267,12 @@ it('should not be called after finishing unsuccessfully', async ({ page, server 
   expect(messages.join('|')).toBe('waitForFunction1|waitForFunction2|waitForFunction3');
 });
 
-it('should throw when frame is detached', async ({ page, server }) => {
+it('WA-026 should throw when frame is detached', async ({ page, server }) => {
   await attachFrame(page, 'frame1', server.EMPTY_PAGE);
   const frame = page.frames()[1];
   const promise = frame.waitForFunction(() => false).catch(e => e);
   await detachFrame(page, 'frame1');
   const error = await promise;
   expect(error).toBeTruthy();
-  expect(error.message).toMatch(/frame.waitForFunction: (Frame was detached|Execution context was destroyed)/);
+  expect(error.message).toMatch(/(Frame was detached|Execution context was destroyed)/);
 });

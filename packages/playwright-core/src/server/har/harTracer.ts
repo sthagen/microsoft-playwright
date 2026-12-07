@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { isUtf8 } from 'buffer';
+
 import mime from 'mime';
 import { base64ByteLength } from '@isomorphic/base64';
 import { ManualPromise } from '@isomorphic/manualPromise';
@@ -158,12 +160,12 @@ export class HarTracer {
       };
       (pageEntry as any)[startedDateSymbol] = date;
 
-      page.mainFrame().on(Frame.Events.AddLifecycle, (event: LifecycleEvent) => {
+      this._eventListeners.push(eventsHelper.addEventListener(page.mainFrame(), Frame.Events.AddLifecycle, (event: LifecycleEvent) => {
         if (event === 'load')
           this._onLoad(page, pageEntry!);
         if (event === 'domcontentloaded')
           this._onDOMContentLoaded(page, pageEntry!);
-      });
+      }));
 
       (page as any)[this._pageEntrySymbol] = pageEntry;
       this._pageEntries.push(pageEntry);
@@ -172,12 +174,13 @@ export class HarTracer {
   }
 
   private _onDOMContentLoaded(page: Page, pageEntry: har.Page) {
-    const promise = page.mainFrame().evaluateExpression(nullProgress, String(() => {
+    const frame = page.mainFrame();
+    const promise = frame.raceAgainstEvaluationStallingEvents(() => frame.evaluateExpression(nullProgress, String(() => {
       return {
         title: document.title,
         domContentLoaded: performance.timing.domContentLoadedEventStart,
       };
-    }), { isFunction: true, world: 'utility' }).then(result => {
+    }), { isFunction: true, world: 'utility' })).then(result => {
       pageEntry.title = result.title;
       if (!this._options.omitTiming)
         pageEntry.pageTimings.onContentLoad = result.domContentLoaded;
@@ -186,12 +189,13 @@ export class HarTracer {
   }
 
   private _onLoad(page: Page, pageEntry: har.Page) {
-    const promise = page.mainFrame().evaluateExpression(nullProgress, String(() => {
+    const frame = page.mainFrame();
+    const promise = frame.raceAgainstEvaluationStallingEvents(() => frame.evaluateExpression(nullProgress, String(() => {
       return {
         title: document.title,
         loaded: performance.timing.loadEventStart,
       };
-    }), { isFunction: true, world: 'utility' }).then(result => {
+    }), { isFunction: true, world: 'utility' })).then(result => {
       pageEntry.title = result.title;
       if (!this._options.omitTiming)
         pageEntry.pageTimings.onLoad = result.loaded;
@@ -206,7 +210,7 @@ export class HarTracer {
       return;
     const race = target.openScope.safeRace(promise);
     this._barrierPromises.add(race);
-    race.then(() => this._barrierPromises.delete(race));
+    void race.then(() => this._barrierPromises.delete(race));
   }
 
   private _onAPIRequest(event: APIRequestEvent) {
@@ -268,7 +272,7 @@ export class HarTracer {
       content.mimeType = contentType;
     // Keep the size as -1 "not available" when we did not actually read the body.
     if (event.body) {
-      this._storeResponseContent(event.body, content, 'other');
+      this._storeResponseContent(event.body, content);
       if (!this._options.omitSizes)
         harEntry.response.bodySize = event.body.length;
     }
@@ -372,16 +376,24 @@ export class HarTracer {
     if (compressionCalculationBarrier)
       this._addBarrier(page || request.serviceWorker(), compressionCalculationBarrier.barrier);
 
-    const promise = response.internalBody().then(buffer => {
-      if (this._options.omitScripts && request.resourceType() === 'script') {
-        compressionCalculationBarrier?.setDecodedBodySize(0);
-        return;
-      }
+    const sizesPromise = this._options.omitSizes ? Promise.resolve() : response.internalSizes().then(sizes => {
+      harEntry.response.bodySize = sizes.responseBodySize;
+      harEntry.response.headersSize = sizes.responseHeadersSize;
+      harEntry.response._transferSize = sizes.transferSize;
+      harEntry.request.headersSize = sizes.requestHeadersSize;
+      compressionCalculationBarrier?.setEncodedBodySize(sizes.responseBodySize);
+    });
+    this._addBarrier(page || request.serviceWorker(), sizesPromise);
 
+    const omitScript = this._options.omitScripts && request.resourceType() === 'script';
+    const bodyPromise = omitScript ? sizesPromise.then(() => {
+      compressionCalculationBarrier?.setDecodedBodySize(0);
+    }) : response.internalBody().then(buffer => {
       const content = harEntry.response.content;
       compressionCalculationBarrier?.setDecodedBodySize(buffer.length);
-      this._storeResponseContent(buffer, content, request.resourceType());
-    }).catch(() => {
+      this._storeResponseContent(buffer, content);
+    });
+    const promise = bodyPromise.catch(() => {
       compressionCalculationBarrier?.setDecodedBodySize(0);
     }).then(() => {
       if (this._started)
@@ -398,16 +410,6 @@ export class HarTracer {
     const timing = response.timing();
     harEntry.timings.receive = response.request()._responseEndTiming !== -1 ? helper.millisToRoundishMillis(response.request()._responseEndTiming - timing.responseStart) : -1;
     this._computeHarEntryTotalTime(harEntry);
-
-    if (!this._options.omitSizes) {
-      this._addBarrier(page || request.serviceWorker(), response.internalSizes().then(sizes => {
-        harEntry.response.bodySize = sizes.responseBodySize;
-        harEntry.response.headersSize = sizes.responseHeadersSize;
-        harEntry.response._transferSize = sizes.transferSize;
-        harEntry.request.headersSize = sizes.requestHeadersSize;
-        compressionCalculationBarrier?.setEncodedBodySize(sizes.responseBodySize);
-      }));
-    }
   }
 
   private async _onRequestFailed(request: network.Request) {
@@ -545,14 +547,14 @@ export class HarTracer {
       this._delegate.onEntryStarted(harEntry);
   }
 
-  private _storeResponseContent(buffer: Buffer, content: har.Content, resourceType: string) {
+  private _storeResponseContent(buffer: Buffer, content: har.Content) {
     if (!this._options.omitSizes)
       content.size = buffer.length;
 
     if (this._options.content === 'embed') {
       // Sometimes, we can receive a font/media file with textual mime type. Browser
       // still interprets them correctly, but the 'content-type' header is obviously wrong.
-      if (isTextualMimeType(content.mimeType) && resourceType !== 'font') {
+      if (isTextualMimeType(content.mimeType) && isUtf8(buffer)) {
         content.text = buffer.toString();
       } else {
         content.text = buffer.toString('base64');
@@ -652,7 +654,8 @@ export class HarTracer {
   }
 
   async flush() {
-    await Promise.all(this._barrierPromises);
+    while (this._barrierPromises.size)
+      await Promise.all(this._barrierPromises);
   }
 
   stop() {
@@ -687,6 +690,8 @@ export class HarTracer {
           pageEntry.pageTimings.onLoad = -1;
       }
     }
+    for (const page of context?.pages() || [])
+      delete (page as any)[this._pageEntrySymbol];
     this._pageEntries = [];
     return log;
   }

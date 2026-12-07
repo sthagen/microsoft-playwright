@@ -15,9 +15,9 @@
  */
 
 import { LongStandingScope } from '@isomorphic/manualPromise';
-import { ChannelOwner } from './channelOwner';
+import { ChannelOwner, apiCall } from './channelOwner';
 import { ConsoleMessage } from './consoleMessage';
-import { isTargetClosedError, TargetClosedError } from './errors';
+import { TargetClosedError } from './errors';
 import { Events } from './events';
 import { JSHandle, assertMaxArguments, parseResult, serializeArgument } from './jsHandle';
 import { TimeoutSettings, kNoTimeout } from './timeoutSettings';
@@ -51,7 +51,6 @@ export class Worker extends ChannelOwner<channels.WorkerChannel> implements api.
       [Events.Worker.Console, 'console'],
     ]));
     this._channel.on('console', event => {
-      // Note: we only receive console events here for workers from "chromium._connectToWorker".
       this.emit(Events.Worker.Console, new ConsoleMessage(event, null, this));
     });
     this._channel.on('close', () => {
@@ -86,29 +85,17 @@ export class Worker extends ChannelOwner<channels.WorkerChannel> implements api.
     return JSHandle.from(result.handle) as any as structs.SmartHandle<R>;
   }
 
+  @apiCall()
   async waitForEvent(event: string, optionsOrPredicate: WaitForEventOptions = {}): Promise<any> {
-    return await this._wrapApiCall(async () => {
-      const timeoutSettings = this._page?._timeoutSettings ?? this._context?._timeoutSettings ?? new TimeoutSettings();
-      const timeoutOptions = timeoutSettings.timeout(typeof optionsOrPredicate === 'function' ? {} : optionsOrPredicate);
-      const predicate = typeof optionsOrPredicate === 'function' ? optionsOrPredicate : optionsOrPredicate.predicate;
-      const waiter = Waiter.createForEvent(this, event);
-      waiter.rejectOnTimeout(timeoutOptions, `Timeout ${timeoutOptions.timeout}ms exceeded while waiting for event "${event}"`);
-      if (event !== Events.Worker.Close)
-        waiter.rejectOnEvent(this, Events.Worker.Close, () => this._closeErrorWithReason());
-      const result = await waiter.waitForEvent(this, event, predicate as any);
-      waiter.dispose();
-      return result;
-    });
-  }
-
-  async _disconnect(options: { reason?: string } = {}): Promise<void> {
-    this._closeReason = options.reason;
-    try {
-      await this._channel.disconnect(options, kNoTimeout);
-    } catch (e) {
-      if (isTargetClosedError(e))
-        return;
-      throw e;
-    }
+    const timeoutSettings = this._page?._timeoutSettings ?? this._context?._timeoutSettings ?? new TimeoutSettings();
+    const timeoutOptions = timeoutSettings.timeout(typeof optionsOrPredicate === 'function' ? {} : optionsOrPredicate);
+    const predicate = typeof optionsOrPredicate === 'function' ? optionsOrPredicate : optionsOrPredicate.predicate;
+    const waiter = Waiter.createForEvent(this, event);
+    waiter.rejectOnTimeout(timeoutOptions, `Timeout ${timeoutOptions.timeout}ms exceeded while waiting for event "${event}"`);
+    if (event !== Events.Worker.Close)
+      waiter.rejectOnEvent(this, Events.Worker.Close, () => this._closeErrorWithReason());
+    const result = await waiter.waitForEvent(this, event, predicate as any);
+    waiter.dispose();
+    return result;
   }
 }

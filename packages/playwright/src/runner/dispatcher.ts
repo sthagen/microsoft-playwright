@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { isUtf8 } from 'buffer';
+
 import colors from 'colors/safe';
 import { ManualPromise } from '@isomorphic/manualPromise';
 import { eventsHelper } from '@utils/eventsHelper';
@@ -21,6 +23,7 @@ import { eventsHelper } from '@utils/eventsHelper';
 import { addSuggestedRebaseline } from './rebase';
 import { WorkerHost } from './workerHost';
 import { ipc, test as testNs } from '../common';
+import { computeRetries } from '../common/retries';
 import { addLocationAndSnippetToError } from '../reporters/internalReporter';
 import { serializeError } from '../util';
 
@@ -32,11 +35,12 @@ import type { TestError, TestResult, TestStep } from '../../types/testReporter';
 
 export type EnvByProjectId = Map<string, Record<string, string | undefined>>;
 
+const exclusiveLock = '-exclusive-';
+
 export class Dispatcher {
   // Worker slot is claimed when it has jobDispatcher assigned.
   private _workerSlots: { worker?: WorkerHost, jobDispatcher?: JobDispatcher }[] = [];
   private _queue: TestGroup[] = [];
-  private _isolatedJobs = new Set<TestGroup>();
   private _workerLimitPerProjectId = new Map<string, number>();
   private _queuedOrRunningHashCount = new Map<string, number>();
   private _finished = new ManualPromise<void>();
@@ -53,8 +57,8 @@ export class Dispatcher {
     this._testRun = testRun;
     this._ignoreMaxFailures = !!options.ignoreMaxFailures;
     for (const project of testRun.config.projects) {
-      if (project.workers)
-        this._workerLimitPerProjectId.set(project.id, project.workers);
+      if (project.project.workers)
+        this._workerLimitPerProjectId.set(project.id, project.project.workers);
     }
   }
 
@@ -69,11 +73,15 @@ export class Dispatcher {
 
   private _findFirstJobToRun() {
     const heldLocks = this._heldLocks();
+    // Nothing else runs while an exclusive job is running.
+    if (heldLocks.has(exclusiveLock))
+      return -1;
+    const hasRunningJobs = this._workerSlots.some(w => !!w.jobDispatcher);
     // Always pick the first job that can be run while respecting the project worker limit.
     for (let index = 0; index < this._queue.length; index++) {
       const job = this._queue[index];
-      // Isolated retries only run one at a time, after all other jobs have finished.
-      if (this._isolatedJobs.has(job) && this._workerSlots.some(w => !!w.jobDispatcher))
+      // Exclusive jobs only run one at a time, after all other jobs have finished.
+      if (hasRunningJobs && job.locks.includes(exclusiveLock))
         continue;
       if (job.locks.some(lock => heldLocks.has(lock)))
         continue;
@@ -181,10 +189,9 @@ export class Dispatcher {
         this._queue.unshift(result.remainingJob);
         this._updateCounterForWorkerHash(result.remainingJob.workerHash, +1);
       }
-      if (result.isolatedRetriesJob) {
-        this._isolatedJobs.add(result.isolatedRetriesJob);
-        this._queue.push(result.isolatedRetriesJob);
-        this._updateCounterForWorkerHash(result.isolatedRetriesJob.workerHash, +1);
+      if (result.deferredRetriesJob) {
+        this._queue.push(result.deferredRetriesJob);
+        this._updateCounterForWorkerHash(result.deferredRetriesJob.workerHash, +1);
       }
     }
   }
@@ -308,7 +315,7 @@ export class Dispatcher {
 }
 
 class JobDispatcher {
-  jobResult = new ManualPromise<{ remainingJob?: TestGroup, isolatedRetriesJob?: TestGroup, didFail: boolean }>();
+  jobResult = new ManualPromise<{ remainingJob?: TestGroup, deferredRetriesJob?: TestGroup, didFail: boolean }>();
 
   readonly job: TestGroup;
   private _testRun: TestRun;
@@ -538,7 +545,7 @@ class JobDispatcher {
     }
 
     const retryCandidates = new Set<testNs.TestCase>();
-    const serialSuitesWithFailures = new Set<testNs.Suite>();
+    const serialSuitesWithFailures = new Map<testNs.Suite, number>();
 
     for (const failedTest of this._failedTests) {
       if (this._failedWithNonRetriableError.has(failedTest))
@@ -551,7 +558,7 @@ class JobDispatcher {
           outermostSerialSuite = parent;
       }
       if (outermostSerialSuite && !this._failedWithNonRetriableError.has(outermostSerialSuite))
-        serialSuitesWithFailures.add(outermostSerialSuite);
+        serialSuitesWithFailures.set(outermostSerialSuite, Math.max(serialSuitesWithFailures.get(outermostSerialSuite) ?? 0, failedTest.retries));
     }
 
     // If we have failed tests that belong to a serial suite,
@@ -564,29 +571,37 @@ class JobDispatcher {
     });
     this._massSkipTestsFromRemaining(new Set(testsBelongingToSomeSerialSuiteWithFailures.map(test => test.id)), []);
 
-    for (const serialSuite of serialSuitesWithFailures) {
+    for (const [serialSuite, retries] of serialSuitesWithFailures) {
       // Add all tests from failed serial suites for possible retry.
       // These will only be retried together, because they have the same
       // "retries" setting and the same number of previous runs.
-      serialSuite.allTests().forEach(test => retryCandidates.add(test));
+      serialSuite.allTests().forEach(test => {
+        test.retries = retries;
+        retryCandidates.add(test);
+      });
     }
 
     const remaining = [...this._remainingByTestId.values()];
-    const isolatedRetries: testNs.TestCase[] = [];
+    const deferredRetries: testNs.TestCase[] = [];
     for (const test of retryCandidates) {
       if (test.results.length < test.retries + 1) {
         // Immediate retries run together with the remaining tests, in a single job.
         if (this._testRun.config.retryStrategy === 'immediate')
           remaining.push(test);
         else
-          isolatedRetries.push(test);
+          deferredRetries.push(test);
       }
     }
 
-    // This job is over, we will schedule new jobs for the remaining tests and isolated retries.
+    // This job is over, we will schedule new jobs for the remaining tests and deferred retries.
     const remainingJob = remaining.length ? { ...this.job, tests: remaining } : undefined;
-    const isolatedRetriesJob = isolatedRetries.length ? { ...this.job, tests: isolatedRetries } : undefined;
-    this._finished({ didFail: true, remainingJob, isolatedRetriesJob });
+    // Isolated retries run one at a time, after all other jobs have finished.
+    const deferredRetriesJob = deferredRetries.length ? {
+      ...this.job,
+      tests: deferredRetries,
+      locks: this._testRun.config.retryStrategy === 'isolated' ? [...new Set([...this.job.locks, exclusiveLock])] : this.job.locks,
+    } : undefined;
+    this._finished({ didFail: true, remainingJob, deferredRetriesJob });
   }
 
   onExit(data: ProcessExitData) {
@@ -596,7 +611,7 @@ class JobDispatcher {
     this._onDone({ skipTestsDueToSetupFailure: [], fatalErrors: [], unexpectedExitError });
   }
 
-  private _finished(result: { remainingJob?: TestGroup, isolatedRetriesJob?: TestGroup, didFail: boolean }) {
+  private _finished(result: { remainingJob?: TestGroup, deferredRetriesJob?: TestGroup, didFail: boolean }) {
     eventsHelper.removeEventListeners(this._listeners);
     this.jobResult.resolve(result);
   }
@@ -630,7 +645,7 @@ class JobDispatcher {
     if (!data)
       return;
 
-    const { result, test } = data;
+    const { test } = data;
 
     const sendMessage = async (message: { request: any }) => {
       try {
@@ -647,14 +662,9 @@ class JobDispatcher {
       }
     };
 
-    result.status = params.status;
-    result.errors = params.errors;
-    result.error = result.errors[0];
-
-    void this._testRun.reporter.onTestPaused?.(test, result).then(() => {
-      worker.sendResume({});
-    });
-    this._testRun.onTestPaused({ ...params, sendMessage });
+    for (const error of params.errors)
+      addLocationAndSnippetToError(this._testRun.config.config, error, test.location.file);
+    this._testRun.onTestPaused({ errors: params.errors, sendMessage });
   }
 
   skipWholeJob(): boolean {
@@ -685,6 +695,8 @@ class JobDispatcher {
   }
 
   private _reportTestEnd(test: testNs.TestCase, result: TestResult) {
+    if (result.status !== test.expectedStatus)
+      test.retries = computeRetries(test._retries, result.errors);
     this._testRun.reporter.onTestEnd?.(test, result);
     const hadMaxFailures = this._isStoppedByMaxFailures();
     // Test is considered failing after the last retry.
@@ -700,5 +712,6 @@ class JobDispatcher {
 function chunkFromParams(params: ipc.TestOutputPayload): string | Buffer {
   if (typeof params.text === 'string')
     return params.text;
-  return Buffer.from(params.buffer!, 'base64');
+  const buffer = Buffer.from(params.buffer!, 'base64');
+  return isUtf8(buffer) ? buffer.toString('utf8') : buffer;
 }

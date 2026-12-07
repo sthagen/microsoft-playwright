@@ -19,17 +19,22 @@ import net from 'net';
 import os from 'os';
 import path from 'path';
 
-import { isPlaywrightExtensionInstalled } from '../utils/extension';
+import { listBrowserProfiles } from '../utils/extension';
+
+import type { BrowserProfile } from '../utils/extension';
 
 export type ChannelSession = {
   channel: string;
   userDataDir: string;
   endpoint?: string;
-  extensionInstalled: boolean;
+  profiles: BrowserProfile[];
 };
 
-export function isKnownChannel(name: string): boolean {
-  return channelToUserDataDir.has(name);
+// The channel of a channel name such as chrome, or of a URL such as remote-debugging://chrome or extension://chrome/Default.
+export function attachTargetChannel(target: string): string | undefined {
+  if (channelToUserDataDir.has(target))
+    return target;
+  return target.match(/^(?:remote-debugging|extension):\/\/([^/?]+)/)?.[1];
 }
 
 export async function listChannelSessions(): Promise<ChannelSession[]> {
@@ -42,11 +47,11 @@ export async function listChannelSessions(): Promise<ChannelSession[]> {
       continue;
     if (!await pathExists(userDataDir))
       continue;
-    const [endpoint, extensionInstalled] = await Promise.all([
+    const [endpoint, profiles] = await Promise.all([
       readEndpoint(userDataDir),
-      isPlaywrightExtensionInstalled(userDataDir),
+      listBrowserProfiles(userDataDir),
     ]);
-    result.push({ channel, userDataDir, endpoint, extensionInstalled });
+    result.push({ channel, userDataDir, endpoint, profiles });
   }
   return result;
 }
@@ -89,44 +94,47 @@ async function isPortOpen(port: number): Promise<boolean> {
 }
 
 // Keep in sync with packages/utils/chromiumChannels.ts.
+const linuxConfigHome = process.env.CHROME_CONFIG_HOME || process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
+const linuxUserDataDir = (product: string) => process.env.CHROME_USER_DATA_DIR || path.join(linuxConfigHome, product);
+
 const channelToUserDataDir = new Map<string, Record<string, string>>([
   ['chrome', {
-    'linux': path.join(os.homedir(), '.config', 'google-chrome'),
+    'linux': linuxUserDataDir('google-chrome'),
     'darwin': path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome'),
     'win32': path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Google', 'Chrome', 'User Data'),
   }],
   ['chrome-beta', {
-    'linux': path.join(os.homedir(), '.config', 'google-chrome-beta'),
+    'linux': linuxUserDataDir('google-chrome-beta'),
     'darwin': path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome Beta'),
     'win32': path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Google', 'Chrome Beta', 'User Data'),
   }],
   ['chrome-dev', {
-    'linux': path.join(os.homedir(), '.config', 'google-chrome-unstable'),
+    'linux': linuxUserDataDir('google-chrome-unstable'),
     'darwin': path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome Dev'),
     'win32': path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Google', 'Chrome Dev', 'User Data'),
   }],
   ['chrome-canary', {
-    'linux': path.join(os.homedir(), '.config', 'google-chrome-canary'),
+    'linux': linuxUserDataDir('google-chrome-canary'),
     'darwin': path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome Canary'),
     'win32': path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Google', 'Chrome SxS', 'User Data'),
   }],
   ['msedge', {
-    'linux': path.join(os.homedir(), '.config', 'microsoft-edge'),
+    'linux': linuxUserDataDir('microsoft-edge'),
     'darwin': path.join(os.homedir(), 'Library', 'Application Support', 'Microsoft Edge'),
     'win32': path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Microsoft', 'Edge', 'User Data'),
   }],
   ['msedge-beta', {
-    'linux': path.join(os.homedir(), '.config', 'microsoft-edge-beta'),
+    'linux': linuxUserDataDir('microsoft-edge-beta'),
     'darwin': path.join(os.homedir(), 'Library', 'Application Support', 'Microsoft Edge Beta'),
     'win32': path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Microsoft', 'Edge Beta', 'User Data'),
   }],
   ['msedge-dev', {
-    'linux': path.join(os.homedir(), '.config', 'microsoft-edge-dev'),
+    'linux': linuxUserDataDir('microsoft-edge-dev'),
     'darwin': path.join(os.homedir(), 'Library', 'Application Support', 'Microsoft Edge Dev'),
     'win32': path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Microsoft', 'Edge Dev', 'User Data'),
   }],
   ['msedge-canary', {
-    'linux': path.join(os.homedir(), '.config', 'microsoft-edge-canary'),
+    'linux': linuxUserDataDir('microsoft-edge-canary'),
     'darwin': path.join(os.homedir(), 'Library', 'Application Support', 'Microsoft Edge Canary'),
     'win32': path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Microsoft', 'Edge SxS', 'User Data'),
   }],

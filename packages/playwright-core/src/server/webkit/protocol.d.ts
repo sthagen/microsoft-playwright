@@ -298,7 +298,7 @@ export namespace Protocol {
   }
   
   /**
-   * CPUProfiler domain exposes cpu usage tracking.
+   * CPUProfiler domain exposes cpu usage tracking. On a frame target, the values cover the whole process that hosts the frame, and every target in one process reports the same numbers.
    */
   export namespace CPUProfiler {
     /**
@@ -329,7 +329,7 @@ export namespace Protocol {
        */
       usage: number;
       /**
-       * Per-thread CPU usage information. Does not include the main thread.
+       * Per-thread CPU usage information, including the main thread.
        */
       threads?: ThreadInfo[];
     }
@@ -407,7 +407,7 @@ export namespace Protocol {
     /**
      * Pseudo-style identifier (see <code>enum PseudoId</code> in <code>RenderStyleConstants.h</code>).
      */
-    export type PseudoId = "first-line"|"first-letter"|"grammar-error"|"highlight"|"marker"|"before"|"after"|"selection"|"backdrop"|"spelling-error"|"target-text"|"checkmark"|"picker-icon"|"slider-fill"|"slider-thumb"|"slider-track"|"view-transition"|"view-transition-group"|"view-transition-image-pair"|"view-transition-old"|"view-transition-new"|"-webkit-scrollbar"|"-webkit-resizer"|"-webkit-scrollbar-thumb"|"-webkit-scrollbar-button"|"-webkit-scrollbar-track"|"-webkit-scrollbar-track-piece"|"-webkit-scrollbar-corner";
+    export type PseudoId = "first-line"|"first-letter"|"grammar-error"|"highlight"|"marker"|"before"|"after"|"selection"|"backdrop"|"spelling-error"|"target-text"|"checkmark"|"picker-icon"|"slider-fill"|"slider-thumb"|"slider-track"|"placeholder"|"file-selector-button"|"view-transition"|"view-transition-group"|"view-transition-image-pair"|"view-transition-old"|"view-transition-new"|"-webkit-scrollbar"|"-webkit-resizer"|"-webkit-scrollbar-thumb"|"-webkit-scrollbar-button"|"-webkit-scrollbar-track"|"-webkit-scrollbar-track-piece"|"-webkit-scrollbar-corner";
     /**
      * Pseudo-style identifier (see <code>enum PseudoId</code> in <code>RenderStyleConstants.h</code>).
      */
@@ -757,6 +757,19 @@ export namespace Protocol {
       range?: SourceRange;
     }
     /**
+     * An inclusive range of Unicode scalar values.
+     */
+    export interface CharacterRange {
+      /**
+       * The first Unicode scalar value in the range.
+       */
+      start: number;
+      /**
+       * The last Unicode scalar value in the range.
+       */
+      end: number;
+    }
+    /**
      * A representation of WebCore::Font. Conceptually this is backed by either a font file on disk or from the network.
      */
     export interface Font {
@@ -765,17 +778,25 @@ export namespace Protocol {
        */
       displayName: string;
       /**
+       * The absolute final URL of the resource backing the font.
+       */
+      url?: string;
+      /**
        * The variation axes defined by the font.
        */
-      variationAxes: FontVariationAxis[];
+      variationAxes?: FontVariationAxis[];
       /**
        * Whether the font has synthesized its boldness or not.
        */
       synthesizedBold?: boolean;
       /**
-       * Whether the font has synthesized its obliqueness or not
+       * Whether the font has synthesized its obliqueness or not.
        */
       synthesizedOblique?: boolean;
+      /**
+       * The nonempty ranges of Unicode scalar values rendered with this font.
+       */
+      characterRanges?: CharacterRange[];
     }
     /**
      * A single variation axis associated with a Font.
@@ -811,6 +832,10 @@ export namespace Protocol {
      */
     export type LayoutContextTypeChangedMode = "observed"|"all";
     
+    /**
+     * Fired when font data previously returned by this target may have changed.
+     */
+    export type fontDataChangedPayload = void;
     /**
      * Fires whenever a MediaQuery result changes (for example, after a browser window has been resized.) The current implementation considers only viewport-dependent media features.
      */
@@ -932,7 +957,7 @@ export namespace Protocol {
       computedStyle: CSSComputedStyleProperty[];
     }
     /**
-     * Returns the primary font of the computed font cascade for a DOM node identified by <code>nodeId</code>.
+     * Returns the primary font of the computed font cascade for a DOM node identified by <code>nodeId</code> and the fonts used to render text in its subtree.
      */
     export type getFontDataForNodeParameters = {
       nodeId: DOM.NodeId;
@@ -942,6 +967,14 @@ export namespace Protocol {
        * Computed primary font for the specified DOM node.
        */
       primaryFont: Font;
+      /**
+       * Fonts that rendered at least one character in the specified DOM node's subtree.
+       */
+      renderedFonts?: Font[];
+      /**
+       * Ranges of Unicode scalar values for which no font supplied a glyph.
+       */
+      missingCharacterRanges?: CharacterRange[];
     }
     /**
      * Returns metainfo entries for all known stylesheets.
@@ -1733,6 +1766,10 @@ export namespace Protocol {
        * Identifier of the containing frame.
        */
       frameId?: Network.FrameId;
+      /**
+       * Identifier of the frame hosted by a frame owner element, even when that frame is in another process.
+       */
+      contentFrameId?: Network.FrameId;
       /**
        * Child count for <code>Container</code> nodes.
        */
@@ -2908,6 +2945,21 @@ export namespace Protocol {
     export type requestNodeReturnValue = {
       /**
        * Node id for given object.
+       */
+      nodeId: NodeId;
+    }
+    /**
+     * Requests that the frame owner element (such as <code>iframe</code>) of a child frame is sent to the caller. The child frame may be hosted by another process. All nodes that form the path from the owner element to the root are also sent to the client as a series of <code>setChildNodes</code> notifications.
+     */
+    export type requestFrameOwnerParameters = {
+      /**
+       * Identifier of a frame whose owner element is in the document tree of this target.
+       */
+      frameId: Network.FrameId;
+    }
+    export type requestFrameOwnerReturnValue = {
+      /**
+       * Node id for the frame owner element.
        */
       nodeId: NodeId;
     }
@@ -4429,6 +4481,13 @@ might return multiple quads for inline nodes.
        */
       origin?: string;
     }
+    /**
+     * Credentials for proxy authentication.
+     */
+    export interface ProxyCredentials {
+      username: string;
+      password: string;
+    }
     
     
     /**
@@ -4443,6 +4502,13 @@ might return multiple quads for inline nodes.
     export type setDeviceMetricsOverrideReturnValue = {
     }
     /**
+     * Clears device metrics overrides without resizing the browser window.
+     */
+    export type clearDeviceMetricsOverrideParameters = {
+    }
+    export type clearDeviceMetricsOverrideReturnValue = {
+    }
+    /**
      * Allows to disable script execution for the page.
      */
     export type setJavaScriptEnabledParameters = {
@@ -4451,10 +4517,14 @@ might return multiple quads for inline nodes.
     export type setJavaScriptEnabledReturnValue = {
     }
     /**
-     * Credentials to use during HTTP authentication. The first credentials with matching origin are used. When missing, automation handling of authentication challenges is disabled.
+     * Credentials to use during HTTP authentication. The first credentials with matching origin are used.
      */
     export type setAuthCredentialsParameters = {
-      credentials?: AuthCredentials[];
+      credentials: AuthCredentials[];
+      /**
+       * Proxy challenges are answered only with these credentials.
+       */
+      proxyCredentials?: ProxyCredentials;
     }
     export type setAuthCredentialsReturnValue = {
     }
@@ -5026,14 +5096,6 @@ Left=1, Right=2, Middle=4, Back=8, Forward=16, None=0.
        * Number of times the mouse button was clicked (default: 0).
        */
       clickCount?: number;
-      /**
-       * X delta in CSS pixels for mouse wheel event (default: 0).
-       */
-      deltaX?: number;
-      /**
-       * Y delta in CSS pixels for mouse wheel event (default: 0).
-       */
-      deltaY?: number;
     }
     export type dispatchMouseEventReturnValue = {
     }
@@ -5185,7 +5247,7 @@ the top of the viewport and Y increases as it proceeds towards the bottom of the
        */
       nodeId: DOM.NodeId;
       /**
-       * Bounds of the layer in absolute page coordinates.
+       * Bounds of the layer. A page target reports them in absolute coordinates of the document of the node passed to <code>layersForNode</code>, also for the layers of frames in the same process. A frame target reports them relative to its frame's viewport, so they account for the frame's scroll position.
        */
       bounds: IntRect;
       /**
@@ -5224,6 +5286,10 @@ the top of the viewport and Y increases as it proceeds towards the bottom of the
        * The name of the CSS pseudo-element that prompted the layer to be generated.
        */
       pseudoElement?: string;
+      /**
+       * For a layer that hosts a frame whose layers are not included in the result, the content box of the frame owner in the same coordinate space as <code>bounds</code>. The frame's layers are reported by the frame's own target.
+       */
+      contentFrameRect?: IntRect;
     }
     /**
      * An object containing the reasons why the layer was composited as properties.
@@ -5345,6 +5411,26 @@ the top of the viewport and Y increases as it proceeds towards the bottom of the
        * Composition due to association with an element that is a backdrop root
        */
       backdropRoot?: boolean;
+      /**
+       * Composition due to association with an element that scrolls differently from the composited layer it paints into.
+       */
+      overflowScrollPositioning?: boolean;
+      /**
+       * Composition due to association with an anchor-positioned element that moves with the scrolling of its anchor.
+       */
+      anchorPositioning?: boolean;
+      /**
+       * Composition due to association with a spatial portal element.
+       */
+      spatialPortal?: boolean;
+      /**
+       * Composition due to association with an element hosted by a spatial portal.
+       */
+      spatialPortalHosting?: boolean;
+      /**
+       * Composition due to association with an element that is protected from screen capture.
+       */
+      screenCaptureProtection?: boolean;
     }
     
     export type layerTreeDidChangePayload = void;
@@ -6040,6 +6126,14 @@ the top of the viewport and Y increases as it proceeds towards the bottom of the
        * WebSocket request URL.
        */
       url: string;
+      /**
+       * Identifier of the frame whose document created the WebSocket.
+       */
+      frameId?: FrameId;
+      /**
+       * Loader identifier of the document that created the WebSocket.
+       */
+      loaderId?: LoaderId;
     }
     /**
      * Fired when WebSocket is closed.
@@ -7030,6 +7124,10 @@ the top of the viewport and Y increases as it proceeds towards the bottom of the
        * Id of the node to snapshot.
        */
       nodeId: DOM.NodeId;
+      /**
+       * Id of the frame target that owns the node, if it is not the page target. Only the web-page target accepts it.
+       */
+      targetId?: string;
     }
     export type snapshotNodeReturnValue = {
       /**
@@ -7447,12 +7545,27 @@ the top of the viewport and Y increases as it proceeds towards the bottom of the
        * JSON Inspector Protocol message (command) to be dispatched on the backend.
        */
       browserContextId?: ContextID;
+      /**
+       * Whether to create the page without activating its native window. Defaults to false.
+       */
+      background?: boolean;
     }
     export type createPageReturnValue = {
       /**
        * Unique identifier of the page proxy.
        */
       pageProxyId: PageProxyID;
+    }
+    /**
+     * Maximizes the native browser window.
+     */
+    export type maximizeWindowParameters = {
+      /**
+       * Unique identifier of the page proxy.
+       */
+      pageProxyId: PageProxyID;
+    }
+    export type maximizeWindowReturnValue = {
     }
     /**
      * Navigates current page to the given URL.
@@ -8760,7 +8873,7 @@ the top of the viewport and Y increases as it proceeds towards the bottom of the
   }
   
   /**
-   * Query and modify storage (cookies for now) under Site Isolation. Backed by the NetworkProcess-owned cookie store via API::HTTPCookieStore, so cross-origin iframe cookies are visible. The flat read also surfaces partitioned (CHIPS) cookies, each labeled with its partitionKey.
+   * Query and modify storage (cookies for now) under Site Isolation. Reads and deletes are scoped to the cookies the inspected page's frames can access, as Page.getCookies does without Site Isolation: for each frame, including cross-origin iframes in other processes, the cookies its document would send to its own URL and to its loaded same-site subresources' URLs, each labeled with its partitionKey. setCookie is not scoped.
    */
   export namespace Storage {
     /**
@@ -8840,6 +8953,10 @@ the top of the viewport and Y increases as it proceeds towards the bottom of the
        * If the cookie is secure.
        */
       secure?: boolean;
+      /**
+       * The partition of the cookie. An empty string matches only unpartitioned cookies.
+       */
+      partitionKey?: string;
     }
     /**
      * Identifies the storage partition a cookie belongs to. At least one of 'userContext' or 'sourceOrigin' is present.
@@ -8964,7 +9081,15 @@ the top of the viewport and Y increases as it proceeds towards the bottom of the
        * Whether the target is paused on start and has to be explicitely resumed by inspector.
        */
       isPaused?: boolean;
+      /**
+       * Opaque identifier, assigned by the UI process, of the process that runs this target. Not an OS process ID. Targets with the same value run in the same process. Absent when the backend does not know the process.
+       */
+      processIdentifier?: string;
     }
+    /**
+     * State of a debugger pause session. While it is paused, the UI process holds every page of the browsing context group: each frame is either stopped or held. Closed means the hold was released, not that no frame is stopped: a frame can stay in the debugger, so Debugger.paused and Debugger.resumed remain the source of truth for which frames are stopped.
+     */
+    export type DebuggerPauseSessionState = "paused"|"closed";
     
     export type targetCreatedPayload = {
       targetInfo: TargetInfo;
@@ -8985,6 +9110,20 @@ the top of the viewport and Y increases as it proceeds towards the bottom of the
        * ID of the committed target.
        */
       newTargetId: string;
+    }
+    /**
+     * Fired when a debugger pause session opens, when the set of frames whose pause has not ended changes, and when the hold is released.
+     */
+    export type debuggerPauseSessionChangedPayload = {
+      /**
+       * Identifies the session from the event that opens it to the event that closes it.
+       */
+      sessionId: string;
+      state: DebuggerPauseSessionState;
+      /**
+       * Targets of the frames whose pause has not ended yet. A frame that has resumed stays listed until its process is idle, which can be after Debugger.resumed. Empty when the session is closed, even if a frame is still stopped.
+       */
+      stoppingTargetIds: string[];
     }
     export type dispatchMessageFromTargetPayload = {
       targetId: string;
@@ -9221,6 +9360,7 @@ the top of the viewport and Y increases as it proceeds towards the bottom of the
     "CPUProfiler.trackingStart": CPUProfiler.trackingStartPayload;
     "CPUProfiler.trackingUpdate": CPUProfiler.trackingUpdatePayload;
     "CPUProfiler.trackingComplete": CPUProfiler.trackingCompletePayload;
+    "CSS.fontDataChanged": CSS.fontDataChangedPayload;
     "CSS.mediaQueryResultChanged": CSS.mediaQueryResultChangedPayload;
     "CSS.styleSheetChanged": CSS.styleSheetChangedPayload;
     "CSS.styleSheetAdded": CSS.styleSheetAddedPayload;
@@ -9330,6 +9470,7 @@ the top of the viewport and Y increases as it proceeds towards the bottom of the
     "Target.targetCreated": Target.targetCreatedPayload;
     "Target.targetDestroyed": Target.targetDestroyedPayload;
     "Target.didCommitProvisionalTarget": Target.didCommitProvisionalTargetPayload;
+    "Target.debuggerPauseSessionChanged": Target.debuggerPauseSessionChangedPayload;
     "Target.dispatchMessageFromTarget": Target.dispatchMessageFromTargetPayload;
     "Timeline.eventRecorded": Timeline.eventRecordedPayload;
     "Timeline.recordingStarted": Timeline.recordingStartedPayload;
@@ -9353,6 +9494,7 @@ the top of the viewport and Y increases as it proceeds towards the bottom of the
     ["CPUProfiler.trackingStart"]: [CPUProfiler.trackingStartPayload];
     ["CPUProfiler.trackingUpdate"]: [CPUProfiler.trackingUpdatePayload];
     ["CPUProfiler.trackingComplete"]: [CPUProfiler.trackingCompletePayload];
+    ["CSS.fontDataChanged"]: [CSS.fontDataChangedPayload];
     ["CSS.mediaQueryResultChanged"]: [CSS.mediaQueryResultChangedPayload];
     ["CSS.styleSheetChanged"]: [CSS.styleSheetChangedPayload];
     ["CSS.styleSheetAdded"]: [CSS.styleSheetAddedPayload];
@@ -9462,6 +9604,7 @@ the top of the viewport and Y increases as it proceeds towards the bottom of the
     ["Target.targetCreated"]: [Target.targetCreatedPayload];
     ["Target.targetDestroyed"]: [Target.targetDestroyedPayload];
     ["Target.didCommitProvisionalTarget"]: [Target.didCommitProvisionalTargetPayload];
+    ["Target.debuggerPauseSessionChanged"]: [Target.debuggerPauseSessionChangedPayload];
     ["Target.dispatchMessageFromTarget"]: [Target.dispatchMessageFromTargetPayload];
     ["Timeline.eventRecorded"]: [Timeline.eventRecordedPayload];
     ["Timeline.recordingStarted"]: [Timeline.recordingStartedPayload];
@@ -9551,6 +9694,7 @@ the top of the viewport and Y increases as it proceeds towards the bottom of the
     "DOM.getSearchResults": DOM.getSearchResultsParameters;
     "DOM.discardSearchResults": DOM.discardSearchResultsParameters;
     "DOM.requestNode": DOM.requestNodeParameters;
+    "DOM.requestFrameOwner": DOM.requestFrameOwnerParameters;
     "DOM.setInspectModeEnabled": DOM.setInspectModeEnabledParameters;
     "DOM.highlightRect": DOM.highlightRectParameters;
     "DOM.highlightQuad": DOM.highlightQuadParameters;
@@ -9623,6 +9767,7 @@ the top of the viewport and Y increases as it proceeds towards the bottom of the
     "Dialog.disable": Dialog.disableParameters;
     "Dialog.handleJavaScriptDialog": Dialog.handleJavaScriptDialogParameters;
     "Emulation.setDeviceMetricsOverride": Emulation.setDeviceMetricsOverrideParameters;
+    "Emulation.clearDeviceMetricsOverride": Emulation.clearDeviceMetricsOverrideParameters;
     "Emulation.setJavaScriptEnabled": Emulation.setJavaScriptEnabledParameters;
     "Emulation.setAuthCredentials": Emulation.setAuthCredentialsParameters;
     "Emulation.setActiveAndFocused": Emulation.setActiveAndFocusedParameters;
@@ -9720,6 +9865,7 @@ the top of the viewport and Y increases as it proceeds towards the bottom of the
     "Playwright.createContext": Playwright.createContextParameters;
     "Playwright.deleteContext": Playwright.deleteContextParameters;
     "Playwright.createPage": Playwright.createPageParameters;
+    "Playwright.maximizeWindow": Playwright.maximizeWindowParameters;
     "Playwright.navigate": Playwright.navigateParameters;
     "Playwright.grantFileReadAccess": Playwright.grantFileReadAccessParameters;
     "Playwright.takePageScreenshot": Playwright.takePageScreenshotParameters;
@@ -9861,6 +10007,7 @@ the top of the viewport and Y increases as it proceeds towards the bottom of the
     "DOM.getSearchResults": DOM.getSearchResultsReturnValue;
     "DOM.discardSearchResults": DOM.discardSearchResultsReturnValue;
     "DOM.requestNode": DOM.requestNodeReturnValue;
+    "DOM.requestFrameOwner": DOM.requestFrameOwnerReturnValue;
     "DOM.setInspectModeEnabled": DOM.setInspectModeEnabledReturnValue;
     "DOM.highlightRect": DOM.highlightRectReturnValue;
     "DOM.highlightQuad": DOM.highlightQuadReturnValue;
@@ -9933,6 +10080,7 @@ the top of the viewport and Y increases as it proceeds towards the bottom of the
     "Dialog.disable": Dialog.disableReturnValue;
     "Dialog.handleJavaScriptDialog": Dialog.handleJavaScriptDialogReturnValue;
     "Emulation.setDeviceMetricsOverride": Emulation.setDeviceMetricsOverrideReturnValue;
+    "Emulation.clearDeviceMetricsOverride": Emulation.clearDeviceMetricsOverrideReturnValue;
     "Emulation.setJavaScriptEnabled": Emulation.setJavaScriptEnabledReturnValue;
     "Emulation.setAuthCredentials": Emulation.setAuthCredentialsReturnValue;
     "Emulation.setActiveAndFocused": Emulation.setActiveAndFocusedReturnValue;
@@ -10030,6 +10178,7 @@ the top of the viewport and Y increases as it proceeds towards the bottom of the
     "Playwright.createContext": Playwright.createContextReturnValue;
     "Playwright.deleteContext": Playwright.deleteContextReturnValue;
     "Playwright.createPage": Playwright.createPageReturnValue;
+    "Playwright.maximizeWindow": Playwright.maximizeWindowReturnValue;
     "Playwright.navigate": Playwright.navigateReturnValue;
     "Playwright.grantFileReadAccess": Playwright.grantFileReadAccessReturnValue;
     "Playwright.takePageScreenshot": Playwright.takePageScreenshotReturnValue;

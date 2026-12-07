@@ -100,6 +100,8 @@ test('update user settings', {
 });
 ```
 
+The built-in `-exclusive-` lock runs the test only when no other tests are running.
+
 Learn more about [test locks](../test-parallel.md#test-locks).
 
 ### param: Test.(call).title
@@ -575,15 +577,17 @@ Additional named locks for all tests in the enclosing scope, including nested gr
 
 ### option: Test.describe.configure.mode
 * since: v1.10
-- `mode` <[TestMode]<"default"|"parallel"|"serial">>
+- `mode` "TestMode" <"default"|"parallel"|"serial">
 
 Execution mode. Learn more about the execution modes [here](../test-parallel.md).
 
 ### option: Test.describe.configure.retries
 * since: v1.28
-- `retries` <[int]>
+- `retries` <[int]|[Array]<[Object]>>
+  - `count` <[int]> The maximum number of retries given to a failed test when this entry applies.
+  - `condition` ?<[RegExp]> Regular expression matched against the error messages of the failed attempt. An entry without a condition always applies.
 
-The number of retries for each test.
+The number of retries for each test. Set to a list to make the number of retries depend on the error, see [`property: TestConfig.retries`].
 
 ### option: Test.describe.configure.timeout
 * since: v1.28
@@ -1989,5 +1993,4 @@ test('test with locale', async ({ page }) => {
 - `options` <[TestOptions]>
 
 An object with local options.
-
 

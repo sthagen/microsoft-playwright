@@ -107,6 +107,38 @@ A Playwright browser websocket endpoint to connect to. You obtain this endpoint 
 
 Additional HTTP headers to be sent with web socket connect request. Optional.
 
+### option: BrowserType.connect.launchOptions
+* since: v1.66
+- `launchOptions` "ConnectLaunchOptions" <[Object]>
+  - `args` ?<[Array]<[string]>> Additional arguments to pass to the browser instance.
+  - `artifactsDir` ?<[path]> If specified, artifacts (traces, videos, downloads, HAR files, etc.) are saved into this directory.
+  - `channel` ?<[string]> Browser distribution channel.
+  - `chromiumSandbox` ?<[boolean]> Enable Chromium sandboxing. Defaults to `false`.
+  - `downloadsPath` ?<[path]> If specified, accepted downloads are downloaded into this directory.
+  - `executablePath` ?<[path]> Path to a browser executable to run instead of the bundled one.
+  - `firefoxUserPrefs` ?<[Object]<[string], [string]|[float]|[boolean]>> Firefox user preferences.
+    * langs: js, python
+  - `firefoxUserPrefs` ?<[Object]<[string], [any]>> Firefox user preferences.
+    * langs: csharp, java
+  - `headless` ?<[boolean]> Whether to run browser in headless mode. Defaults to `true`.
+  - `ignoreAllDefaultArgs` ?<[boolean]> If `true`, Playwright does not pass its own configurations args and only uses the ones from `args`. Defaults to `false`.
+    * langs: csharp, java
+  - `ignoreDefaultArgs` ?<[boolean]|[Array]<[string]>> If `true`, Playwright does not pass its own configurations args and only uses the ones from `args`. If an array is given, then filters out the given default arguments.
+    * langs: js, python
+  - `ignoreDefaultArgs` ?<[Array]<[string]>> Filters out the given default arguments.
+    * langs: csharp, java
+  - `proxy` "Proxy" ?<[Object]> Network proxy settings.
+    * alias-python: ProxySettings
+    - `server` <[string]> Proxy to be used for all requests. HTTP and SOCKS proxies are supported, for example `http://myproxy.com:3128` or `socks5://myproxy.com:3128`. Short form `myproxy.com:3128` is considered an HTTP proxy.
+    - `bypass` ?<[string]> Optional comma-separated domains to bypass proxy, for example `".com, chromium.org, .domain.com"`.
+    - `username` ?<[string]> Optional username to use if HTTP proxy requires authentication.
+    - `password` ?<[string]> Optional password to use if HTTP proxy requires authentication.
+  - `slowMo` ?<[float]> Slows down Playwright operations by the specified amount of milliseconds.
+  - `timeout` ?<[float]> Maximum time in milliseconds to wait for the browser instance to start. Defaults to `180000` (3 minutes).
+
+Options used to launch the browser. These options have the same meaning as the options of [`method: BrowserType.launch`].
+Only applies when the server launches a browser for each connection. The server ignores the options that it does not allow.
+
 ### option: BrowserType.connect.slowMo
 * since: v1.10
 - `slowMo` <[float]>
@@ -195,6 +227,12 @@ var page = defaultContext.Pages[0];
 
 A CDP websocket endpoint or http url to connect to. For example `http://localhost:9222/` or `ws://127.0.0.1:9222/devtools/browser/387adf4c-243f-4051-a181-46798f4a46f4`.
 
+Alternatively, a URL that tells which running browser to connect to:
+* `remote-debugging://<channel>` - a browser with remote debugging enabled, for example `remote-debugging://msedge`. The optional `userDataDir` parameter is the user data directory of the browser, when it is not the default one: `remote-debugging://chrome?userDataDir=/path/to/data`. A bare channel name such as `chrome` is the same as `remote-debugging://chrome`.
+* `extension://<channel>/<profile directory>` - the tabs of a browser profile, through the [Playwright Extension](https://chromewebstore.google.com/detail/playwright-extension/mmlmfjhmonkocbjadbfplnigmagldckm), for example `extension://chrome/Profile 1`. Playwright opens the connect page of the extension in that profile, and the user selects the tabs to share. Without the profile directory, Playwright uses the `Default` profile. The optional parameters are `userDataDir`, the user data directory of the browser when it is not the default one, and `executablePath`, the path to the browser executable when it is not at the standard location: `extension://chromium?executablePath=/path/to/chrome&userDataDir=/path/to/data`. Pass the other options of this connection in [`option: BrowserType.connectOverCDP.headers`].
+
+The values of `userDataDir` and `executablePath` must be URL-encoded, for example with `encodeURIComponent` or `URLSearchParams`. The channel is a browser channel name such as `chrome`, `chrome-beta` or `msedge`. The default user data directory of the channel is where the browser keeps its data. On Linux, Playwright uses `CHROME_USER_DATA_DIR` when set. Otherwise, it uses `CHROME_CONFIG_HOME`, then `XDG_CONFIG_HOME`, then `~/.config` to locate that directory.
+
 ### option: BrowserType.connectOverCDP.endpointURL
 * since: v1.14
 * langs: js
@@ -206,6 +244,15 @@ A CDP websocket endpoint or http url to connect to. For example `http://localhos
 - `headers` <[Object]<[string], [string]>>
 
 Additional HTTP headers to be sent with connect request. Optional.
+
+When [`param: endpointURL`] is an extension URL such as `extension://chrome`, the headers are not sent. They are the options of the connection:
+* `x-playwright-extension-token` - the token of the extension. With the token, the user does not have to approve the connection. Without the token, the user must approve the connection before [`option: BrowserType.connectOverCDP.timeout`] expires, so set it to a value that gives the user enough time.
+* `x-playwright-extension-client-name` - the name of the client that the extension shows to the user.
+* `x-playwright-extension-tab-group` - pass `false` to keep the tabs out of a tab group.
+* `x-playwright-extension-tab-group-title` - the title of the tab group.
+* `x-playwright-extension-tab-group-color` - the color of the tab group: `green`, `blue`, `purple`, `orange`, `pink`, `cyan`, `yellow` or `red`.
+* `x-playwright-extension-background` - pass `true` to keep the tabs from becoming active.
+* `x-playwright-extension-close-tabs-on-disconnect` - pass `true` to close the tabs of the connection when the client disconnects. This includes the tabs that the user picked for the connection.
 
 ### option: BrowserType.connectOverCDP.isLocal
 * since: v1.58
@@ -233,8 +280,8 @@ Maximum time in milliseconds to wait for the connection to be established. Defau
 - `noDefaults` <[boolean]>
 
 When true, Playwright will not apply its default overrides to the existing default browser context.
-Specifically, [`option: Browser.newContext.acceptDownloads`] is left at the browser's setting, focus
-emulation is not enabled, and media emulation options (such as [`option: Browser.newContext.colorScheme`],
+Specifically, [`option: Browser.newContext.acceptDownloads`] and font families are left at the browser's
+settings, and media emulation options (such as [`option: Browser.newContext.colorScheme`],
 [`option: Browser.newContext.reducedMotion`], [`option: Browser.newContext.forcedColors`], and
 [`option: Browser.newContext.contrast`]) are not applied. Useful when attaching to a user's daily-driver
 browser where these overrides would interfere with existing browser state. New contexts created via
@@ -419,7 +466,11 @@ const { chromium } = require('playwright');  // Or 'webkit' or 'firefox'.
 * since: v1.45
 - `host` <[string]>
 
-Host to use for the web socket. It is optional and defaults to `localhost`, accepting connections only from the loopback interface. Pass an explicit address (e.g. `0.0.0.0`) to accept connections from the network — be aware this exposes the browser RPC to anything that can reach the listening port.
+Host to use for the web socket. It is optional and defaults to `localhost`, accepting connections only from the loopback interface. Pass an explicit address (e.g. `0.0.0.0`) to accept connections from the network.
+
+:::warning
+The Browser Server has no authentication. A client that can reach the listening port and knows the [`option: BrowserType.launchServer.wsPath`] gets full control of the browser and can act as the OS user that started the server. When you pass an explicit host, restrict access to the port with your network configuration, for example a firewall, a private network or an authenticating proxy. Do not rely on the `wsPath` alone.
+:::
 
 ### option: BrowserType.launchServer.port
 * since: v1.8
@@ -438,6 +489,10 @@ unguessable string.
 Any process or web page (including those running in Playwright) with knowledge
 of the `wsPath` can take control of the OS user. For this reason, you should
 use an unguessable token when using this option.
+
+The unguessable path protects a server on the loopback interface from web pages and
+from other local processes. It is not a replacement for network access control: the path
+is a part of the URL and is sent in plain text over `ws://`. See [`option: BrowserType.launchServer.host`].
 :::
 
 ## method: BrowserType.name

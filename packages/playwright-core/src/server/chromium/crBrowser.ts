@@ -57,6 +57,8 @@ export class CRBrowser extends Browser {
   private _tracingRecording = false;
   private _tracingClient: CRSession | undefined;
   private _userAgent: string = '';
+  private _isHeadlessShell = false;
+  private _isEdge = false;
 
   static async connect(parent: SdkObject, transport: ConnectionTransport, options: BrowserOptions, devtools?: CRDevTools): Promise<CRBrowser> {
     // Make a copy in case we need to update `headful` property below.
@@ -81,6 +83,10 @@ export class CRBrowser extends Browser {
     // We don't trust the option as it may lie in case of connectOverCDP where remote browser
     // may have been launched with different options.
     browser.options.headful = !version.userAgent.includes('Headless');
+    // The headless shell reports itself as HeadlessChrome, while the new headless mode
+    // of the full browser reports the regular product name.
+    browser._isHeadlessShell = version.product.startsWith('HeadlessChrome/');
+    browser._isEdge = version.product.startsWith('Edg/');
     if (!options.persistent) {
       await session.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
       return browser;
@@ -97,7 +103,7 @@ export class CRBrowser extends Browser {
         }),
         browser._defaultContext.initialize(),
       ]);
-      await browser._waitForAllPagesToBeInitialized();
+      await browser._waitForAllPagesToBeInitialized(options.maxPageAttachTime);
     } finally {
       browser._isConnecting = false;
     }
@@ -116,6 +122,7 @@ export class CRBrowser extends Browser {
   }
 
   async doCreateNewContext(options: types.BrowserContextOptions): Promise<BrowserContext> {
+    this._validateViewportMode(options);
     const proxy = options.proxyOverride || options.proxy;
     let proxyBypassList = undefined;
     if (proxy) {
@@ -134,6 +141,11 @@ export class CRBrowser extends Browser {
     await context.initialize();
     this._contexts.set(browserContextId, context);
     return context;
+  }
+
+  _validateViewportMode(options: types.BrowserContextOptions) {
+    if (options.viewportMode === 'maximized' && (this.isClank() || this.options.name === 'electron'))
+      throw new Error('"maximized" viewport is not supported for this browser');
   }
 
   contexts(): BrowserContext[] {
@@ -160,19 +172,40 @@ export class CRBrowser extends Browser {
     return 'linux';
   }
 
+  isHeadlessShell(): boolean {
+    return this._isHeadlessShell;
+  }
+
+  isEdge(): boolean {
+    return this._isEdge;
+  }
+
   isClank(): boolean {
     return this.options.name === 'clank';
   }
 
-  async _waitForAllPagesToBeInitialized() {
-    await Promise.all([...this._crPages.values()].map(crPage => crPage._page.waitForInitializedOrError()));
+  async _waitForAllPagesToBeInitialized(timeout?: number) {
+    const allPages = Promise.all([...this._crPages.values()].map(crPage => crPage._page.waitForInitializedOrError()));
+    if (!timeout) {
+      await allPages;
+      return;
+    }
+    // Pages that are not ready in time, e.g. with a busy renderer, are reported later.
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([allPages, new Promise(f => timer = setTimeout(f, timeout))]);
+    clearTimeout(timer);
   }
 
   _onAttachedToTarget({ targetInfo, sessionId, waitingForDebugger }: Protocol.Target.attachedToTargetPayload) {
     if (targetInfo.type === 'browser')
       return;
     const session = this._session.createChildSession(sessionId);
-    assert(targetInfo.browserContextId, 'targetInfo: ' + JSON.stringify(targetInfo, null, 2));
+    if (!targetInfo.browserContextId) {
+      // A terminated shared worker that another client is still attached to is reported
+      // without a browser context, see https://issues.chromium.org/issues/578393908.
+      session.detach().catch(() => {});
+      return;
+    }
     let context = this._contexts.get(targetInfo.browserContextId) || null;
     if (!context) {
       // TODO: auto attach only to pages from our contexts.
@@ -352,10 +385,10 @@ export class CRBrowserContext extends BrowserContext<CREventsMap> {
 
   constructor(browser: CRBrowser, browserContextId: string | undefined, options: types.BrowserContextOptions) {
     super(browser, options, browserContextId);
-    this.authenticateProxyViaCredentials();
   }
 
   override async initialize() {
+    this._browser._validateViewportMode(this._options);
     assert(!Array.from(this._browser._crPages.values()).some(page => page._browserContext === this));
     const promises: Promise<any>[] = [super.initialize()];
     if (this._browser.options.name !== 'clank' && this._options.acceptDownloads !== 'internal-browser-default') {
@@ -377,8 +410,8 @@ export class CRBrowserContext extends BrowserContext<CREventsMap> {
     return this._crPages().map(crPage => crPage._page);
   }
 
-  override async doCreateNewPage(): Promise<Page> {
-    const { targetId } = await this._browser._session.send('Target.createTarget', { url: 'about:blank', browserContextId: this._browserContextId });
+  override async doCreateNewPage(options: { background?: boolean }): Promise<Page> {
+    const { targetId } = await this._browser._session.send('Target.createTarget', { url: 'about:blank', browserContextId: this._browserContextId, background: options.background });
     return this._browser._crPages.get(targetId)!._page;
   }
 
@@ -608,7 +641,7 @@ export class CRBrowserContext extends BrowserContext<CREventsMap> {
     if (page instanceof Page) {
       targetId = (page.delegate as CRPage)._targetId;
     } else if (page instanceof Frame) {
-      const session = (page._page.delegate as CRPage)._sessions.get(page._id);
+      const session = (page._page.delegate as CRPage).localRootSession(page._id);
       if (!session)
         throw new Error(`This frame does not have a separate CDP session, it is a part of the parent frame's session`);
       targetId = session._targetId;

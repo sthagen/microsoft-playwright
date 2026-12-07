@@ -18,13 +18,13 @@ import path from 'path';
 
 import { assert } from '@isomorphic/assert';
 import { headersObjectToArray } from '@isomorphic/headers';
+import { jsonStringifyForceASCII } from '@utils/ascii';
 import { Browser } from './browser';
 import { BrowserContext, prepareBrowserContextParams } from './browserContext';
-import { ChannelOwner } from './channelOwner';
+import { ChannelOwner, apiCall } from './channelOwner';
 import { envObjectToArray } from './clientHelper';
 import { connectToBrowser } from './connect';
 import { TimeoutSettings } from './timeoutSettings';
-import { Worker } from './worker';
 
 import type { Playwright } from './playwright';
 import type { ConnectOptions, LaunchOptions, LaunchPersistentContextOptions, LaunchServerOptions } from './types';
@@ -63,23 +63,19 @@ export class BrowserType extends ChannelOwner<channels.BrowserTypeChannel> imple
     return this._initializer.name;
   }
 
+  @apiCall()
   async launch(options: LaunchOptions = {}): Promise<Browser> {
     assert(!(options as any).userDataDir, 'userDataDir option is not supported in `browserType.launch`. Use `browserType.launchPersistentContext` instead');
     assert(!(options as any).port, 'Cannot specify a port without launching as a server.');
 
     const logger = options.logger || this._playwright._defaultLaunchOptions?.logger;
     options = { ...this._playwright._defaultLaunchOptions, ...options };
-    const launchOptions: channels.BrowserTypeLaunchParams = {
-      ...options,
-      ignoreDefaultArgs: Array.isArray(options.ignoreDefaultArgs) ? options.ignoreDefaultArgs : undefined,
-      ignoreAllDefaultArgs: !!options.ignoreDefaultArgs && !Array.isArray(options.ignoreDefaultArgs),
-      env: options.env ? envObjectToArray(options.env) : undefined,
-    };
-    return await this._wrapApiCall(async () => {
-      const browser = Browser.from((await this._channel.launch(launchOptions, new TimeoutSettings().launchTimeout(options))).browser);
-      browser._connectToBrowserType(this, options, logger);
-      return browser;
-    });
+    if (options.tracesDir)
+      options.tracesDir = path.resolve(options.tracesDir);
+    const launchOptions = toLaunchParams(options);
+    const browser = Browser.from((await this._channel.launch(launchOptions, new TimeoutSettings().launchTimeout(options))).browser);
+    browser._connectToBrowserType(this, options, logger);
+    return browser;
   }
 
   async launchServer(options: LaunchServerOptions = {}): Promise<api.BrowserServer> {
@@ -89,12 +85,15 @@ export class BrowserType extends ChannelOwner<channels.BrowserTypeChannel> imple
     return await this._serverLauncher.launchServer(options);
   }
 
+  @apiCall()
   async launchPersistentContext(userDataDir: string, options: LaunchPersistentContextOptions = {}): Promise<BrowserContext> {
     assert(!(options as any).port, 'Cannot specify a port without launching as a server.');
     options = this._playwright.selectors._withSelectorOptions({
       ...this._playwright._defaultLaunchOptions,
       ...options,
     });
+    if (options.tracesDir)
+      options.tracesDir = path.resolve(options.tracesDir);
     await this._instrumentation.runBeforeCreateBrowserContext(options);
 
     const logger = options.logger || this._playwright._defaultLaunchOptions?.logger;
@@ -107,20 +106,18 @@ export class BrowserType extends ChannelOwner<channels.BrowserTypeChannel> imple
       channel: options.channel,
       userDataDir: (path.isAbsolute(userDataDir) || !userDataDir) ? userDataDir : path.resolve(userDataDir),
     };
-    const context = await this._wrapApiCall(async () => {
-      const result = await this._channel.launchPersistentContext(persistentParams, new TimeoutSettings().launchTimeout(options));
-      const browser = Browser.from(result.browser);
-      browser._connectToBrowserType(this, options, logger);
-      const context = BrowserContext.from(result.context);
-      await context._initializeHarFromOptions(options.recordHar);
-      return context;
-    });
+    const result = await this._channel.launchPersistentContext(persistentParams, new TimeoutSettings().launchTimeout(options));
+    const browser = Browser.from(result.browser);
+    browser._connectToBrowserType(this, options, logger);
+    const context = BrowserContext.from(result.context);
+    await context._initializeHarFromOptions(options.recordHar);
     await this._instrumentation.runAfterCreateBrowserContext(context);
     return context;
   }
 
   connect(options: api.ConnectOptions & { wsEndpoint: string }): Promise<Browser>;
   connect(endpoint: string, options?: api.ConnectOptions): Promise<Browser>;
+  @apiCall()
   async connect(optionsOrEndpoint: string | (api.ConnectOptions & { wsEndpoint?: string }), options?: api.ConnectOptions): Promise<Browser>{
     if (typeof optionsOrEndpoint === 'string')
       return await this._connect({ ...options, endpoint: optionsOrEndpoint });
@@ -129,11 +126,16 @@ export class BrowserType extends ChannelOwner<channels.BrowserTypeChannel> imple
   }
 
   async _connect(params: ConnectOptions): Promise<Browser> {
-    return await this._wrapApiCall(async () => {
-      const browser = await connectToBrowser(this._playwright, { browserName: this.name(), ...params });
-      browser._connectToBrowserType(this, {}, undefined);
-      return browser;
-    });
+    const { launchOptions, ...connectParams } = params;
+    if (launchOptions) {
+      connectParams.headers = {
+        'x-playwright-launch-options': jsonStringifyForceASCII(toLaunchParams(launchOptions)),
+        ...connectParams.headers,
+      };
+    }
+    const browser = await connectToBrowser(this._playwright, { browserName: this.name(), ...connectParams });
+    browser._connectToBrowserType(this, {}, undefined);
+    return browser;
   }
 
   async connectOverCDP(options: api.ConnectOverCDPOptions  & { wsEndpoint?: string }): Promise<api.Browser>;
@@ -161,7 +163,7 @@ export class BrowserType extends ChannelOwner<channels.BrowserTypeChannel> imple
     if (endpointURL && this.name() !== 'chromium' && this.name() !== 'webkit')
       throw new Error('Connecting over CDP is only supported in Chromium and WebKit.');
 
-    const result = await this._channel.connectOverCDP({
+    const result = await this._channel.connectOverCDP(this._playwright.selectors._withSelectorOptions({
       endpointURL,
       transport: transport as any,
       headers: params.headers ? headersObjectToArray(params.headers) : undefined,
@@ -169,8 +171,9 @@ export class BrowserType extends ChannelOwner<channels.BrowserTypeChannel> imple
       isLocal: params.isLocal,
       noDefaults: params.noDefaults,
       isWebView: (params as any).isWebView,
+      maxPageAttachTime: (params as any).maxPageAttachTime,
       artifactsDir: params.artifactsDir,
-    }, new TimeoutSettings().timeout(params));
+    }), new TimeoutSettings().timeout(params));
     return await this._browserFromConnectResult(result);
   }
 
@@ -181,15 +184,15 @@ export class BrowserType extends ChannelOwner<channels.BrowserTypeChannel> imple
       await this._instrumentation.runAfterCreateBrowserContext(BrowserContext.from(result.defaultContext));
     return browser;
   }
+}
 
-  async _connectToWorker(endpoint: string, options: { timeout?: number } = {}): Promise<Worker>  {
-    if (this.name() !== 'chromium')
-      throw new Error('Connecting to workers is only supported in Chromium.');
-    const result = await this._channel.connectToWorker({
-      endpoint,
-    }, new TimeoutSettings().timeout(options));
-    return Worker.from(result.worker);
-  }
+function toLaunchParams(options: LaunchOptions): channels.BrowserTypeLaunchParams {
+  return {
+    ...options,
+    ignoreDefaultArgs: Array.isArray(options.ignoreDefaultArgs) ? options.ignoreDefaultArgs : undefined,
+    ignoreAllDefaultArgs: !!options.ignoreDefaultArgs && !Array.isArray(options.ignoreDefaultArgs),
+    env: options.env ? envObjectToArray(options.env) : undefined,
+  };
 }
 
 function isConnectionTransport(value: any): value is api.ConnectOverCDPTransport {

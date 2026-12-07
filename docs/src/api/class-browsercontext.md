@@ -456,7 +456,7 @@ Script to be evaluated in all pages in the browser context.
 
 Optional argument to pass to [`param: script`] (only supported when passing a function).
 
-### param: BrowserContext.addInitScript.path
+### option: BrowserContext.addInitScript.path
 * since: v1.8
 * langs: python
 - `path` ?<[path]>
@@ -557,7 +557,7 @@ Clears all permission overrides for the browser context.
 const context = await browser.newContext();
 await context.grantPermissions(['clipboard-read']);
 // do stuff ..
-context.clearPermissions();
+await context.clearPermissions();
 ```
 
 ```java
@@ -571,7 +571,7 @@ context.clearPermissions();
 context = await browser.new_context()
 await context.grant_permissions(["clipboard-read"])
 # do stuff ..
-context.clear_permissions()
+await context.clear_permissions()
 ```
 
 ```python sync
@@ -601,8 +601,7 @@ The default browser context cannot be closed.
 
 ## async method: BrowserContext.cookies
 * since: v1.8
-- returns: <[Array]<[Object]>>
-  * alias: Cookie
+- returns: "Cookie" <[Array]<[Object]>>
   * alias-csharp: BrowserContextCookiesResult
   - `name` <[string]>
   - `value` <[string]>
@@ -611,7 +610,7 @@ The default browser context cannot be closed.
   - `expires` <[float]> Unix time in seconds.
   - `httpOnly` <[boolean]>
   - `secure` <[boolean]>
-  - `sameSite` <[SameSiteAttribute]<"Strict"|"Lax"|"None">>
+  - `sameSite` "SameSiteAttribute" <"Strict"|"Lax"|"None">
   - `partitionKey` ?<[string]>
 
 If no URLs are specified, this method returns all cookies. If URLs are specified, only cookies that affect those URLs
@@ -760,8 +759,7 @@ Name of the function on the window object.
 
 ### param: BrowserContext.exposeBinding.callback
 * since: v1.8
-- `callback` <[function]>
-  * alias: BindingCallback
+- `callback` "BindingCallback" <[function]>
 
 Callback function that will be called in the Playwright's context.
 
@@ -952,8 +950,7 @@ Name of the function on the window object.
 
 ### param: BrowserContext.exposeFunction.callback
 * since: v1.8
-- `callback` <[function]>
-  * alias: FunctionCallback
+- `callback` "FunctionCallback" <[function]>
 
 Callback function that will be called in the Playwright's context.
 
@@ -1027,6 +1024,12 @@ named `page`, but it can be a `Page` or `Frame` type.
 - returns: <[Page]>
 
 Creates a new page in the browser context.
+
+### option: BrowserContext.newPage.background
+* since: v1.66
+- `background` <[boolean]>
+
+Whether to open the page in the background, without selecting it and bringing it to front. Defaults to `false`.
 
 ## method: BrowserContext.pages
 * since: v1.8
@@ -1142,8 +1145,6 @@ await browser.close()
 context = browser.new_context()
 page = context.new_page()
 context.route(re.compile(r"(\.png$)|(\.jpg$)"), lambda route: route.abort())
-page = await context.new_page()
-page = context.new_page()
 page.goto("https://example.com")
 browser.close()
 ```
@@ -1229,8 +1230,15 @@ A glob pattern, regex pattern, or predicate that receives a [URL] to match durin
 
 ### param: BrowserContext.route.handler
 * since: v1.8
-* langs: js, python
+* langs: js
 - `handler` <[function]\([Route], [Request]\): [Promise<any>|any]>
+
+handler function to route the request.
+
+### param: BrowserContext.route.handler
+* since: v1.8
+* langs: python
+- `handler` <[function]\([Route]\)|[function]\([Route], [Request]\)>
 
 handler function to route the request.
 
@@ -1262,7 +1270,7 @@ Path to a [HAR](http://www.softwareishard.com/blog/har-12-spec) file with prerec
 
 ### option: BrowserContext.routeFromHAR.notFound
 * since: v1.23
-- `notFound` ?<[HarNotFound]<"abort"|"fallback">>
+- `notFound` "HarNotFound" ?<"abort"|"fallback">
 * If set to 'abort' any request not found in the HAR file will be aborted.
 * If set to 'fallback' falls through to the next route handler in the handler chain.
 
@@ -1282,13 +1290,13 @@ A glob pattern, regular expression or predicate to match the request URL. Only r
 
 ### option: BrowserContext.routeFromHAR.updateMode
 * since: v1.32
-- `updateMode` <[HarMode]<"full"|"minimal">>
+- `updateMode` "HarMode" <"full"|"minimal">
 
 When set to `minimal`, only record information necessary for routing from HAR. This omits sizes, timing, page, cookies, security and other types of HAR information that are not used when replaying from HAR. Defaults to `minimal`.
 
 ### option: BrowserContext.routeFromHAR.updateContent
 * since: v1.32
-- `updateContent` <[RouteFromHarUpdateContentPolicy]<"embed"|"attach">>
+- `updateContent` "RouteFromHarUpdateContentPolicy" <"embed"|"attach">
 
 Optional setting to control resource content management. If `attach` is specified, resources are persisted as separate files or entries in the ZIP archive. If `embed` is specified, content is stored inline the HAR file.
 
@@ -1306,61 +1314,61 @@ Below is an example of a simple handler that blocks some websocket messages.
 See [WebSocketRoute] for more details and examples.
 
 ```js
-await context.routeWebSocket('/ws', async ws => {
-  ws.routeSend(message => {
+await context.routeWebSocket('/ws', ws => {
+  const server = ws.connectToServer();
+  ws.onMessage(message => {
     if (message === 'to-be-blocked')
       return;
-    ws.send(message);
+    server.send(message);
   });
-  await ws.connect();
 });
 ```
 
 ```java
 context.routeWebSocket("/ws", ws -> {
-  ws.routeSend(message -> {
-    if ("to-be-blocked".equals(message))
+  WebSocketRoute server = ws.connectToServer();
+  ws.onMessage(frame -> {
+    if ("to-be-blocked".equals(frame.text()))
       return;
-    ws.send(message);
+    server.send(frame.text());
   });
-  ws.connect();
 });
 ```
 
 ```python async
-def message_handler(ws: WebSocketRoute, message: Union[str, bytes]):
+def message_handler(server: WebSocketRoute, message: Union[str, bytes]):
   if message == "to-be-blocked":
     return
-  ws.send(message)
+  server.send(message)
 
-async def handler(ws: WebSocketRoute):
-  ws.route_send(lambda message: message_handler(ws, message))
-  await ws.connect()
+def handler(ws: WebSocketRoute):
+  server = ws.connect_to_server()
+  ws.on_message(lambda message: message_handler(server, message))
 
 await context.route_web_socket("/ws", handler)
 ```
 
 ```python sync
-def message_handler(ws: WebSocketRoute, message: Union[str, bytes]):
+def message_handler(server: WebSocketRoute, message: Union[str, bytes]):
   if message == "to-be-blocked":
     return
-  ws.send(message)
+  server.send(message)
 
 def handler(ws: WebSocketRoute):
-  ws.route_send(lambda message: message_handler(ws, message))
-  ws.connect()
+  server = ws.connect_to_server()
+  ws.on_message(lambda message: message_handler(server, message))
 
 context.route_web_socket("/ws", handler)
 ```
 
 ```csharp
-await context.RouteWebSocketAsync("/ws", async ws => {
-  ws.RouteSend(message => {
-    if (message == "to-be-blocked")
+await context.RouteWebSocketAsync("/ws", ws => {
+  var server = ws.ConnectToServer();
+  ws.OnMessage(frame => {
+    if (frame.Text == "to-be-blocked")
       return;
-    ws.Send(message);
+    server.Send(frame.Text);
   });
-  await ws.ConnectAsync();
 });
 ```
 
@@ -1489,15 +1497,13 @@ its geolocation.
 
 ### param: BrowserContext.setGeolocation.geolocation
 * since: v1.8
-- `geolocation` <[null]|[Object]>
-  * alias: Geolocation
+- `geolocation` "Geolocation" <[null]|[Object]>
   - `latitude` <[float]> Latitude between -90 and 90.
   - `longitude` <[float]> Longitude between -180 and 180.
   - `accuracy` ?<[float]> Non-negative accuracy value. Defaults to `0`.
 
 ## async method: BrowserContext.setHTTPCredentials
 * since: v1.8
-* langs: js
 
 Sets the credentials for HTTP authentication for this browser context.
 
@@ -1514,6 +1520,10 @@ Browsers may cache credentials per origin after a successful authentication, so 
 
 Pass an array to use different credentials for different origins. The first entry that matches the request origin is used, and entries with no origin match any request.
 
+### param: BrowserContext.setHTTPCredentials.httpCredentials = %%-context-option-httpcredentials-%%
+* since: v1.66
+* langs: csharp, java, python
+
 ## async method: BrowserContext.setOffline
 * since: v1.8
 
@@ -1524,13 +1534,17 @@ Pass an array to use different credentials for different origins. The first entr
 Whether to emulate network being offline for the browser context.
 
 :::note
-Offline emulation only affects requests that go through the browser's regular network stack, such as page navigations, `fetch()`, `XMLHttpRequest` and WebSockets. It does not affect WebRTC traffic: established `RTCPeerConnection`s keep sending and receiving media over UDP. To test WebRTC connection loss, interrupt the connection outside the browser, for example by stopping the TURN server or using an OS-level firewall.
+Offline emulation affects HTTP requests, such as page navigations, `fetch()` and `XMLHttpRequest`.
+
+WebSocket behavior depends on the browser and whether the connection is already established. Chromium and Firefox fail new WebSocket connections while offline, but do not close already-open connections. Chromium can defer incoming messages until the context goes back online, rather than lose them; Firefox can continue delivering messages while offline. WebKit can allow both new WebSocket connections and traffic on established connections while offline. Do not rely on offline emulation to test WebSocket message loss or connection closure.
+
+Offline emulation does not affect WebRTC traffic: established `RTCPeerConnection`s keep sending and receiving media over UDP. To test WebRTC connection loss, interrupt the connection outside the browser, for example by stopping the TURN server or using an OS-level firewall.
 :::
 
 ## async method: BrowserContext.storageState
 * since: v1.8
-- returns: <[Object]>
-  - `cookies` <[Array]<[Object]>>
+- returns: "StorageState" <[Object]>
+  - `cookies` "StorageStateCookie" <[Array]<[Object]>>
     - `name` <[string]>
     - `value` <[string]>
     - `domain` <[string]>
@@ -1538,10 +1552,10 @@ Offline emulation only affects requests that go through the browser's regular ne
     - `expires` <[float]> Unix time in seconds.
     - `httpOnly` <[boolean]>
     - `secure` <[boolean]>
-    - `sameSite` <[SameSiteAttribute]<"Strict"|"Lax"|"None">>
-  - `origins` <[Array]<[Object]>>
+    - `sameSite` "SameSiteAttribute" <"Strict"|"Lax"|"None">
+  - `origins` "OriginState" <[Array]<[Object]>>
     - `origin` <[string]>
-    - `localStorage` <[Array]<[Object]>>
+    - `localStorage` "LocalStorageEntry" <[Array]<[Object]>>
       - `name` <[string]>
       - `value` <[string]>
 
@@ -1574,7 +1588,7 @@ OPFS is currently not supported in ephemeral WebKit contexts.
 :::
 
 ### option: BrowserContext.storageState.credentials
-* since: v1.61
+* since: v1.62
 - `credentials` ?<boolean>
 
 Set to `true` to include the context's virtual WebAuthn [`property: BrowserContext.credentials`] (passkeys) in the storage
@@ -1660,8 +1674,15 @@ A glob pattern, regex pattern, or predicate receiving [URL] used to register a r
 
 ### param: BrowserContext.unroute.handler
 * since: v1.8
-* langs: js, python
+* langs: js
 - `handler` ?<[function]\([Route], [Request]\): [Promise<any>|any]>
+
+Optional handler function used to register a routing with [`method: BrowserContext.route`].
+
+### param: BrowserContext.unroute.handler
+* since: v1.8
+* langs: python
+- `handler` ?<[function]\([Route]\)|[function]\([Route], [Request]\)>
 
 Optional handler function used to register a routing with [`method: BrowserContext.route`].
 

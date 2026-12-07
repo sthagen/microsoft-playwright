@@ -17,8 +17,10 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import url from 'url';
 
 import sourceMapSupport from 'source-map-support';
+import { MultiMap } from '@isomorphic/multimap';
 import { calculateSha1 } from '@utils/crypto';
 
 import { isWorkerProcess } from '../globals';
@@ -49,7 +51,7 @@ export type SerializedCompilationCache = {
 // - For workers-only dynamic imports or some cache problems, we will re-transpile files in
 //   each worker anew.
 
-export const cacheDir = process.env.PWTEST_CACHE_DIR || (() => {
+export const cacheDir = process.env.PLAYWRIGHT_TRANSFORM_CACHE_DIR || process.env.PWTEST_CACHE_DIR || (() => {
   if (process.platform === 'win32')
     return path.join(os.tmpdir(), `playwright-transform-cache`);
   // Use `geteuid()` instead of more natural `os.userInfo().username`
@@ -166,11 +168,11 @@ export function getFromCompilationCache(filename: string, contentHash: string, m
   };
 }
 
-export function serializeCompilationCache(): SerializedCompilationCache {
+export function serializeCompilationCache(options: { includeFileDependencies?: boolean } = {}): SerializedCompilationCache {
   return {
     sourceMaps: [...sourceMaps.entries()],
     memoryCache: [...memoryCache.entries()],
-    fileDependencies: [...fileDependencies.entries()].map(([filename, deps]) => ([filename, [...deps]])),
+    fileDependencies: options.includeFileDependencies === false ? [] : [...fileDependencies.entries()].map(([filename, deps]) => ([filename, [...deps]])),
   };
 }
 
@@ -208,14 +210,35 @@ function clearOldCacheEntries(cacheFolderName: string, filePathHash: string) {
 // Since ESM and CJS collect dependencies differently,
 // we go via the global state to collect them.
 let depsCollector: Set<string> | undefined;
+// Retain import and require edges even outside collection, for later test files that reuse cached modules.
+const importGraph = new MultiMap<string, string>();
+
+export function recordResolvedFile(resolvedUrl: string | undefined, parentUrl: string | undefined) {
+  if (isWorkerProcess() || !resolvedUrl?.startsWith('file://'))
+    return;
+  const child = url.fileURLToPath(resolvedUrl);
+  depsCollector?.add(child);
+  if (!parentUrl?.startsWith('file://'))
+    return;
+  const parent = url.fileURLToPath(parentUrl);
+  if (!belongsToNodeModules(parent) && !importGraph.hasValue(parent, child))
+    importGraph.set(parent, child);
+}
 
 export function startCollectingFileDeps() {
   depsCollector = new Set();
 }
 
-export function stopCollectingFileDeps(filename: string) {
+export function stopCollectingFileDeps(filename: string, additionalDeps: string[] = []) {
   if (!depsCollector)
     return;
+  for (const dep of additionalDeps)
+    depsCollector.add(dep);
+  // Sets visit entries added during iteration, so this collects the whole transitive closure.
+  for (const dep of depsCollector) {
+    for (const child of importGraph.get(dep))
+      depsCollector.add(child);
+  }
   depsCollector.delete(filename);
   for (const dep of depsCollector) {
     if (belongsToNodeModules(dep))
@@ -256,6 +279,10 @@ export function affectedTestFiles(changes: string[]): string[] {
 
 export function internalDependenciesForTestFile(filename: string): Set<string> | undefined{
   return fileDependencies.get(filename);
+}
+
+export function testFileNames(): string[] {
+  return [...fileDependencies.keys()];
 }
 
 export function dependenciesForTestFile(filename: string): Set<string> {

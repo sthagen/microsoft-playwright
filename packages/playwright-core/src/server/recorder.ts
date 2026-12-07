@@ -370,11 +370,13 @@ export class Recorder extends EventEmitter<RecorderEventMap> implements Instrume
     if (previous && previous.selector === selector && previous.anyFrame === anyFrame)
       return;
     this._highlightedSelector = selector === undefined ? undefined : { selector, anyFrame };
-    await Promise.all(this._context.pages().map(async page => {
+    await Promise.all(this._context.pages().map(page => {
+      const promises: Promise<void>[] = [];
       if (previous)
-        await page.highlightController.removeHighlight(previous.selector).catch(() => {});
+        promises.push(page.highlightController.removeHighlight(previous.selector).catch(() => {}));
       if (selector)
-        await page.highlightController.addHighlight(selector, { anyFrame }).catch(() => {});
+        promises.push(page.highlightController.addHighlight(selector, { anyFrame }).catch(() => {}));
+      return Promise.all(promises);
     }));
   }
 
@@ -394,7 +396,7 @@ export class Recorder extends EventEmitter<RecorderEventMap> implements Instrume
     this._updateUserSources();
     this._updateCallLog([metadata]);
     if (isScreenshotCommand(metadata))
-      this.hideHighlightedSelector();
+      void this.hideHighlightedSelector();
     else if (!metadata.internal && metadata.params && metadata.params.selector)
       this._updateHighlightedSelector(metadata.params.selector).catch(() => {});
   }
@@ -482,7 +484,7 @@ export class Recorder extends EventEmitter<RecorderEventMap> implements Instrume
     this._enabled = enabled;
   }
 
-  private async _onPage(page: Page) {
+  private _onPage(page: Page) {
     const frame = page.mainFrame();
     if (this._highlightedSelector)
       page.highlightController.addHighlight(this._highlightedSelector.selector, { anyFrame: this._highlightedSelector.anyFrame }).catch(() => {});

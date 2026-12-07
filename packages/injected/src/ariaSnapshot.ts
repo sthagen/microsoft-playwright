@@ -124,9 +124,8 @@ export function generateAriaTree(rootElement: Element, publicOptions: AriaTreeOp
       visible = isElementVisibleForAria && isElementVisible(element);
 
     // Optimization: if we only consider aria visibility, we can skip child elements because
-    // they will not be visible for aria as well. The only exception is the topmost modal dialog
-    // that escapes inertness of its ancestors.
-    if (options.visibility === 'aria' && !visible && !roleUtils.containsTopmostModalDialog(element))
+    // they will not be visible for aria as well.
+    if (options.visibility === 'aria' && !visible)
       return;
 
     const ariaChildren: Element[] = [];
@@ -299,6 +298,9 @@ function toAriaNode(element: Element, options: InternalOptions, nameSourceElemen
   if (roleUtils.kAriaPressedRoles.includes(role))
     result.pressed = roleUtils.getAriaPressed(element);
 
+  if (roleUtils.kAriaRequiredRoles.includes(role))
+    result.required = roleUtils.getAriaRequired(element);
+
   if (roleUtils.kAriaSelectedRoles.includes(role))
     result.selected = roleUtils.getAriaSelected(element);
 
@@ -400,6 +402,8 @@ function matchesNode(node: aria.AriaNode | string, template: aria.AriaTemplateNo
     return false;
   if (template.pressed !== undefined && template.pressed !== node.pressed)
     return false;
+  if (template.required !== undefined && template.required !== node.required)
+    return false;
   if (template.selected !== undefined && template.selected !== node.selected)
     return false;
   if (!matchesStringOrRegex(node.name, template.name))
@@ -491,6 +495,8 @@ export function renderAriaTreeAsJSON(ariaSnapshot: AriaSnapshot, publicOptions: 
       node.level = ariaNode.level;
     if (ariaNode.pressed === 'mixed' || ariaNode.pressed === true)
       node.pressed = ariaNode.pressed;
+    if (ariaNode.required)
+      node.required = true;
     if (ariaNode.selected === true)
       node.selected = true;
     if (ariaNode.ref) {

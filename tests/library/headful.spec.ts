@@ -18,18 +18,20 @@ import { utils } from '../../packages/playwright-core/lib/coreBundle';
 import { PNG } from 'playwright-core/lib/utilsBundle';
 import { expect, playwrightTest as it } from '../config/browserTest';
 
+import type { Page } from 'playwright-core';
+
 const { compare } = utils;
 
 it.skip(({ headless }) => headless, 'avoid popping windows in headless mode');
 it.skip(({ channel }) => channel === 'chromium-headless-shell', 'shell is never headed');
 
-it('should have default url when launching browser @smoke', async ({ launchPersistent }) => {
+it('HE-001 should have default url when launching browser @smoke', async ({ launchPersistent }) => {
   const { context } = await launchPersistent();
   const urls = context.pages().map(page => page.url());
   expect(urls).toEqual(['about:blank']);
 });
 
-it('should close browser with beforeunload page', async ({ launchPersistent, server }) => {
+it('HE-002 should close browser with beforeunload page', async ({ launchPersistent, server }) => {
   it.slow();
 
   const { context } = await launchPersistent();
@@ -41,7 +43,7 @@ it('should close browser with beforeunload page', async ({ launchPersistent, ser
   await context.close();
 });
 
-it('should close browsercontext with pending beforeunload dialog', async ({ server, context }) => {
+it('HE-003 should close browsercontext with pending beforeunload dialog', async ({ server, context }) => {
   const page = await context.newPage();
   await page.goto(server.PREFIX + '/beforeunload.html');
   // We have to interact with a page so that 'beforeunload' handlers
@@ -55,7 +57,7 @@ it('should close browsercontext with pending beforeunload dialog', async ({ serv
 });
 
 
-it('should not crash when creating second context', async ({ browser }) => {
+it('HE-004 should not crash when creating second context', async ({ browser }) => {
   {
     const browserContext = await browser.newContext();
     await browserContext.newPage();
@@ -68,7 +70,7 @@ it('should not crash when creating second context', async ({ browser }) => {
   }
 });
 
-it('should click when viewport size is larger than screen', async ({ page }) => {
+it('HE-005 should click when viewport size is larger than screen', async ({ page }) => {
   it.info().annotations.push({ type: 'issue', description: 'https://github.com/microsoft/playwright/issues/22082' });
   await page.setViewportSize({
     width: 3000,
@@ -83,7 +85,7 @@ it('should click when viewport size is larger than screen', async ({ page }) => 
   await page.locator('button').click();
 });
 
-it('should dispatch click events to oversized viewports', async ({ page }) => {
+it('HE-006 should dispatch click events to oversized viewports', async ({ page }) => {
   it.info().annotations.push({ type: 'issue', description: 'https://github.com/microsoft/playwright/issues/22082' });
   // Some prime numbers for width/height.
   const width = 2971;
@@ -107,13 +109,13 @@ it('should dispatch click events to oversized viewports', async ({ page }) => {
   expect(expectedEvents).toEqual(actualEvents);
 });
 
-it('should click background tab', async ({ page, server }) => {
+it('HE-007 should click background tab', async ({ page, server }) => {
   await page.setContent(`<button>Hello</button><a target=_blank href="${server.EMPTY_PAGE}">empty.html</a>`);
   await page.click('a');
   await page.click('button');
 });
 
-it('should close browser after context menu was triggered', async ({ browserType, server }) => {
+it('HE-008 should close browser after context menu was triggered', async ({ browserType, server }) => {
   const browser = await browserType.launch();
   const page = await browser.newPage();
   await page.goto(server.PREFIX + '/grid.html');
@@ -121,7 +123,7 @@ it('should close browser after context menu was triggered', async ({ browserType
   await browser.close();
 });
 
-it('should(not) block third party cookies', async ({ page, server, allowsThirdParty, defaultSameSiteCookieValue }) => {
+it('HE-009 should(not) block third party cookies', async ({ page, server, allowsThirdParty, defaultSameSiteCookieValue }) => {
   await page.goto(server.EMPTY_PAGE);
   await page.evaluate(src => {
     let fulfill;
@@ -157,7 +159,7 @@ it('should(not) block third party cookies', async ({ page, server, allowsThirdPa
   }
 });
 
-it('should not block third party SameSite=None cookies', async ({ httpsServer, browserName, browser }) => {
+it('HE-010 should not block third party SameSite=None cookies', async ({ httpsServer, browserName, browser }) => {
   it.skip(browserName === 'webkit', 'No third party cookies in WebKit');
   it.skip(process.env.PW_CLOCK === 'frozen');
   const page = await browser.newPage({
@@ -194,7 +196,7 @@ it('should not block third party SameSite=None cookies', async ({ httpsServer, b
   await page.close();
 });
 
-it('should not override viewport size when passed null', async function({ browserName, server, browser }) {
+it('HE-011 should not override viewport size when passed null', async function({ browserName, server, browser }) {
   it.skip(browserName === 'webkit', 'Our WebKit embedder does not respect window features');
 
   const context = await browser.newContext({ viewport: null });
@@ -212,7 +214,82 @@ it('should not override viewport size when passed null', async function({ browse
   await context.close();
 });
 
-it('Page.bringToFront should work', async ({ browser }) => {
+it.describe('maximized viewport', () => {
+  it.skip(({ isBidi }) => isBidi, 'maximized viewport is not supported by BiDi');
+  const noWindowManager = process.env.PWTEST_NO_WINDOW_MANAGER === '1';
+
+  async function windowIsMaximized(page: Page, browserName: string) {
+    const useScreenHeight = browserName === 'firefox' && process.platform === 'darwin';
+    return await page.evaluate(useScreenHeight => {
+      // Firefox maximizes behind the macOS Dock, beyond screen.availHeight.
+      const expectedHeight = useScreenHeight ? screen.height - screenY : screen.availHeight;
+      return Math.abs(outerWidth - screen.availWidth) <= 20 && Math.abs(outerHeight - expectedHeight) <= 20;
+    }, useScreenHeight);
+  }
+
+  it('HE-017 should create context in maximized window without entering fullscreen', async ({ browser, browserName }) => {
+    it.skip(noWindowManager, 'native maximization requires a window manager');
+    const context = await browser.newContext({ viewport: 'maximized' });
+    const page = await context.newPage();
+    expect(await windowIsMaximized(page, browserName)).toBe(true);
+    expect(await page.evaluate(() => document.fullscreenElement)).toBeNull();
+    await context.close();
+  });
+
+  it('HE-018 should open shift-clicked links in maximized windows', async ({ browser, browserName, server }) => {
+    it.skip(noWindowManager, 'native maximization requires a window manager');
+    const context = await browser.newContext({ viewport: 'maximized' });
+    const page = await context.newPage();
+    await page.setContent(`<a href="${server.EMPTY_PAGE}">link</a>`);
+    const [popup] = await Promise.all([
+      context.waitForEvent('page'),
+      page.click('a', { modifiers: ['Shift'] }),
+    ]);
+    expect(await windowIsMaximized(popup, browserName)).toBe(true);
+    await context.close();
+  });
+
+  it('HE-019 should respect explicitly sized popup geometry', async ({ browser, browserName, server }) => {
+    const context = await browser.newContext({ viewport: 'maximized' });
+    const page = await context.newPage();
+    await page.goto(server.EMPTY_PAGE);
+    const [popup] = await Promise.all([
+      page.waitForEvent('popup'),
+      page.evaluate(() => window.open('', '_blank', 'left=100,top=100,width=320,height=320')),
+    ]);
+    expect(await popup.evaluate(() => ({ width: innerWidth, height: innerHeight }))).toEqual({ width: 320, height: 320 });
+    expect(await windowIsMaximized(popup, browserName)).toBe(false);
+    await context.close();
+  });
+
+  it('HE-020 should override maximized viewport when resizing a page', {
+    annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright/issues/1086' },
+  }, async ({ browser, browserName }) => {
+    it.skip(noWindowManager, 'native maximization requires a window manager');
+    const context = await browser.newContext({ viewport: 'maximized' });
+    const page = await context.newPage();
+    expect(await windowIsMaximized(page, browserName)).toBe(true);
+    const outerSize = await page.evaluate(() => ({ width: outerWidth, height: outerHeight }));
+    await page.setViewportSize({ width: 567, height: 345 });
+    expect(page.viewportSize()).toEqual({ width: 567, height: 345 });
+    expect(await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }))).toEqual({ width: 567, height: 345 });
+    expect(await page.evaluate(size => outerWidth < size.width && outerHeight < size.height, outerSize)).toBe(true);
+    expect(await windowIsMaximized(page, browserName)).toBe(false);
+    const newPage = await context.newPage();
+    expect(newPage.viewportSize()).toBeNull();
+    expect(await windowIsMaximized(newPage, browserName)).toBe(true);
+    expect(page.viewportSize()).toEqual({ width: 567, height: 345 });
+    await context.close();
+  });
+
+  it('HE-021 should launch persistent context in maximized window', async ({ browserName, launchPersistent }) => {
+    it.skip(noWindowManager, 'native maximization requires a window manager');
+    const { page } = await launchPersistent({ viewport: 'maximized' });
+    expect(await windowIsMaximized(page, browserName)).toBe(true);
+  });
+});
+
+it('HE-012 Page.bringToFront should work', async ({ browser }) => {
   const page1 = await browser.newPage();
   await page1.setContent('Page1');
   const page2 = await browser.newPage();
@@ -232,7 +309,7 @@ it('Page.bringToFront should work', async ({ browser }) => {
   await page2.close();
 });
 
-it('should click in OOPIF', async ({ browserName, launchPersistent, server }) => {
+it('HE-013 should click in OOPIF', async ({ browserName, launchPersistent, server }) => {
   server.setRoute('/empty.html', (req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html' });
     res.end(`<iframe src="${server.CROSS_PROCESS_PREFIX}/iframe.html"></iframe>`);
@@ -251,7 +328,7 @@ it('should click in OOPIF', async ({ browserName, launchPersistent, server }) =>
   expect(consoleLog).toContain('ok');
 });
 
-it('should click bottom row w/ infobar in OOPIF', async ({ browserName, launchPersistent, server }) => {
+it('HE-014 should click bottom row w/ infobar in OOPIF', async ({ browserName, launchPersistent, server }) => {
   server.setRoute('/empty.html', (req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html' });
     res.end(`
@@ -290,7 +367,7 @@ it('should click bottom row w/ infobar in OOPIF', async ({ browserName, launchPe
   expect(await page.frames()[1].evaluate('window._clicked')).toBe(true);
 });
 
-it('headless and headful should use same default fonts', async ({ page, browserName, browserType, isBidi }) => {
+it('HE-015 headless and headful should use same default fonts', async ({ page, browserName, browserType, isBidi }) => {
   it.info().annotations.push({ type: 'issue', description: 'https://github.com/microsoft/playwright/issues/11177' });
   it.skip(browserName === 'firefox' && !isBidi, 'Text is misaligned in headed vs headless');
 
@@ -320,7 +397,7 @@ it('headless and headful should use same default fonts', async ({ page, browserN
   await headlessBrowser.close();
 });
 
-it('should have the same hyphen rendering on headless and headed', {
+it('HE-016 should have the same hyphen rendering on headless and headed', {
   annotation: {
     type: 'issue',
     description: 'https://github.com/microsoft/playwright/issues/33590'

@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { debugLogger } from '@utils/debugLogger';
 import { Worker } from '../page';
 import { createHandle, CRExecutionContext } from './crExecutionContext';
 import { CRNetworkManager } from './crNetworkManager';
@@ -20,7 +21,7 @@ import { BrowserContext } from '../browserContext';
 import * as network from '../network';
 import { ConsoleMessage } from '../console';
 import { stackTraceToLocation } from './crProtocolHelper';
-import { calculateUserAgentMetadata } from './crPage';
+import { calculateUserAgentMetadata, emulateTimezone } from './crPage';
 
 import type { CRBrowserContext } from './crBrowser';
 import type { CRSession } from './crConnection';
@@ -50,11 +51,11 @@ export class CRServiceWorker extends Worker {
       session.on('Inspector.workerScriptLoaded', () => this.workerScriptLoaded());
 
     if (this._networkManager && this._isNetworkInspectionEnabled()) {
-      this.updateRequestInterception();
-      this.updateExtraHTTPHeaders();
-      this.updateHttpCredentials();
-      this.updateOffline();
-      this.updateUserAgent();
+      void this.updateRequestInterception();
+      void this.updateExtraHTTPHeaders();
+      void this.updateHttpCredentials();
+      void this.updateOffline();
+      void this.updateUserAgent();
       this._networkManager.addSession(session, undefined, true /* isMain */).catch(() => {});
     }
 
@@ -67,10 +68,12 @@ export class CRServiceWorker extends Worker {
     });
 
     session.send('Runtime.enable', {}).catch(e => {});
+    if (browserContext._options.timezoneId)
+      emulateTimezone(session, browserContext._options.timezoneId).catch(error => debugLogger.log('error', error));
     session.send('Runtime.runIfWaitingForDebugger').catch(e => {});
     session.on('Inspector.targetReloadedAfterCrash', () => {
       // Resume service worker after restart.
-      session._sendMayFail('Runtime.runIfWaitingForDebugger', {});
+      void session._sendMayFail('Runtime.runIfWaitingForDebugger', {});
     });
   }
 
@@ -89,7 +92,7 @@ export class CRServiceWorker extends Worker {
   async updateHttpCredentials(): Promise<void> {
     if (!this._isNetworkInspectionEnabled())
       return;
-    await this._networkManager?.authenticate(this.browserContext._options.httpCredentials || null).catch(() => {});
+    await this._networkManager?.authenticate(this.browserContext._options.httpCredentials, this.browserContext.proxyCredentials()).catch(() => {});
   }
 
   async updateExtraHTTPHeaders(): Promise<void> {

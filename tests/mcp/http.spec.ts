@@ -384,7 +384,7 @@ test('http transport browser lifecycle (persistent, multiclient)', async ({ serv
   await client2.close();
 });
 
-test('http transport shared context', async ({ serverEndpoint, server }) => {
+test('http transport shared context', { annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright/issues/44279' } }, async ({ serverEndpoint, server }) => {
   const { url, stderr } = await serverEndpoint({ args: ['--shared-browser-context'] });
 
   // Create first client and navigate
@@ -395,11 +395,24 @@ test('http transport shared context', async ({ serverEndpoint, server }) => {
     name: 'browser_navigate',
     arguments: { url: server.HELLO_WORLD },
   });
+  expect(await client1.callTool({
+    name: 'browser_tabs',
+    arguments: { action: 'new', url: server.EMPTY_PAGE },
+  })).toHaveResponse({
+    result: expect.stringContaining(`- 1: (current) [](${server.EMPTY_PAGE})`),
+  });
 
   // Create second client - should reuse the same browser context
   const transport2 = new StreamableHTTPClientTransport(new URL('/mcp', url));
   const client2 = new Client({ name: 'test2', version: '1.0.0' });
   await client2.connect(transport2);
+
+  expect(await client2.callTool({
+    name: 'browser_tabs',
+    arguments: { action: 'select', index: 1 },
+  })).toHaveResponse({
+    result: expect.stringContaining(`- 1: (current) [](${server.EMPTY_PAGE})`),
+  });
 
   // Get tabs from second client - should see the tab created by first client
   const tabsResult = await client2.callTool({
@@ -572,6 +585,45 @@ test('http transport shared context: one idle timer across clients', async ({ se
     'delete http session': 2,
     'create context': 4,
     'close browser': 2,
+  });
+});
+
+test('http transport isolated: one idle timer per client', { annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright-mcp/issues/1795' } }, async ({ serverEndpoint, server }) => {
+  const { url, stderr } = await serverEndpoint({ args: ['--isolated', '--idle-timeout=1500'] });
+  const client1 = await connectClient(url, 'test1');
+  await client1.client.callTool({
+    name: 'browser_navigate',
+    arguments: { url: server.HELLO_WORLD },
+  });
+
+  // The idle client loses its context while the other client keeps the browser busy.
+  const client2 = await connectClient(url, 'test2');
+  await keepBusy(client2.client, 3000);
+  expect(formatLog(stderr())).toEqual({
+    'create browser (isolated)': 1,
+    'connect to shared browser': 2,
+    'create http session': 2,
+    'create context': 2,
+    'close context': 1,
+  });
+
+  expect(await client1.client.callTool({
+    name: 'browser_navigate',
+    arguments: { url: server.HELLO_WORLD },
+  })).toHaveResponse({
+    snapshot: expect.stringContaining(`Hello, world!`),
+  });
+
+  await client1.close();
+  await client2.close();
+  await expect.poll(() => formatLog(stderr())).toEqual({
+    'create browser (isolated)': 1,
+    'connect to shared browser': 3,
+    'create http session': 2,
+    'delete http session': 2,
+    'create context': 3,
+    'close context': 2,
+    'close browser': 1,
   });
 });
 

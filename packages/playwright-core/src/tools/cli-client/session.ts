@@ -52,18 +52,19 @@ export class Session {
     return await SocketConnectionClient.sendAndClose(socket, 'run', { args, cwd: process.cwd(), raw: options?.raw, json: options?.json });
   }
 
-  async stop(): Promise<{ wasOpen: boolean }> {
+  async stop(options: { closeTabs?: boolean } = {}): Promise<{ wasOpen: boolean }> {
     if (!await this.canConnect())
       return { wasOpen: false };
-    await this._stopDaemon();
+    await this._stopDaemon(options);
     return { wasOpen: true };
   }
 
   async deleteData(): Promise<{ existed: boolean, deletedUserDataDir: boolean }> {
     await this.stop();
 
+    const browserToken = this.config.browser.launchOptions.channel ?? this.config.browser.browserName;
     const dataDirs = await fs.promises.readdir(this._sessionFile.daemonDir).catch(() => []);
-    const matchingEntries = dataDirs.filter(file => file === `${this.name}.session` || file.startsWith(`ud-${this.name}-`));
+    const matchingEntries = dataDirs.filter(file => file === `${this.name}.session` || file === `ud-${this.name}-${browserToken}`);
     if (matchingEntries.length === 0)
       return { existed: false, deletedUserDataDir: false };
 
@@ -141,7 +142,13 @@ export class Session {
       args.push(`--idle-timeout=${cliArgs['idle-timeout']}`);
     if (cliArgs.extension)
       args.push('--extension');
-    else if (cliArgs.cdp)
+    if (cliArgs['profile-dir-name'])
+      args.push(`--profile-dir-name=${cliArgs['profile-dir-name']}`);
+    if (cliArgs['tab-group'] === false)
+      args.push('--no-tab-group');
+    if (cliArgs['session-color'])
+      args.push(`--session-color=${cliArgs['session-color']}`);
+    if (cliArgs.cdp)
       args.push(`--cdp=${cliArgs.cdp}`);
     else if (cliArgs.endpoint)
       args.push(`--endpoint=${cliArgs.endpoint}`);
@@ -190,13 +197,13 @@ export class Session {
     return { pid: child.pid, sessionName, endpoint: cliArgs.endpoint as string | undefined };
   }
 
-  private async _stopDaemon(): Promise<void> {
+  private async _stopDaemon(options: { closeTabs?: boolean }): Promise<void> {
     const { socket } = await this._connect();
     if (!socket)
       return;
 
     let error: Error | undefined;
-    await SocketConnectionClient.sendAndClose(socket, 'stop', {}).catch(e => error = e);
+    await SocketConnectionClient.sendAndClose(socket, 'stop', options).catch(e => error = e);
     if (error && !error?.message?.includes('Session closed'))
       throw error;
   }

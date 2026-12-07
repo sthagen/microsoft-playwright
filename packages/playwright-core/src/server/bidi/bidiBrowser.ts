@@ -40,6 +40,7 @@ export type BidiBrowserOptions = {
   // Authenticate against a proxy with a Proxy-Authorization header on every request,
   // or by answering the proxy's auth challenge with the credentials.
   proxyAuthentication: 'header' | 'credentials',
+  shouldProxyLoopback?: (bypass: string | undefined) => boolean,
 };
 
 export class BidiBrowser extends Browser {
@@ -61,7 +62,7 @@ export class BidiBrowser extends Browser {
       capabilities: {
         alwaysMatch: {
           'acceptInsecureCerts': options.persistent?.internalIgnoreHTTPSErrors || options.persistent?.ignoreHTTPSErrors,
-          'proxy': getProxyConfiguration(options.originalLaunchOptions.proxyOverride ?? options.proxy),
+          'proxy': getProxyConfiguration(options.originalLaunchOptions.proxyOverride ?? options.proxy, bidiOptions),
           'unhandledPromptBehavior': {
             default: bidi.Session.UserPromptHandlerType.Ignore,
           },
@@ -96,7 +97,7 @@ export class BidiBrowser extends Browser {
       browser._defaultContext = context;
       await context.initialize();
       // Create default page as we cannot get access to the existing one.
-      const page = await browser._defaultContext.doCreateNewPage();
+      const page = await browser._defaultContext.doCreateNewPage({});
       await page.waitForInitializedOrError();
     }
     return browser;
@@ -118,15 +119,21 @@ export class BidiBrowser extends Browser {
   }
 
   async doCreateNewContext(options: types.BrowserContextOptions): Promise<BrowserContext> {
+    this._validateViewportMode(options);
     const proxy = options.proxyOverride || options.proxy;
     const { userContext } = await this._browserSession.send('browser.createUserContext', {
       acceptInsecureCerts: options.internalIgnoreHTTPSErrors || options.ignoreHTTPSErrors,
-      proxy: getProxyConfiguration(proxy),
+      proxy: getProxyConfiguration(proxy, this._bidiOptions),
     });
     const context = new BidiBrowserContext(this, userContext, options);
     await context.initialize();
     this._contexts.set(userContext, context);
     return context;
+  }
+
+  _validateViewportMode(options: types.BrowserContextOptions) {
+    if (options.viewportMode === 'maximized')
+      throw new Error('"maximized" viewport is not supported for this browser');
   }
 
   contexts(): BrowserContext[] {
@@ -174,7 +181,7 @@ export class BidiBrowser extends Browser {
       context = this._defaultContext as BidiBrowserContext;
     if (!context)
       return;
-    context.doGrantGlobalPermissionsForURL(event.url);
+    context.doGrantGlobalPermissionsForURL(event.url).catch(() => {});
     const session = this._connection.createMainFrameBrowsingContextSession(event.context);
     const opener = event.originalOpener && this._findPageForFrame(event.originalOpener);
     const page = new BidiPage(context, session, opener || null);
@@ -225,9 +232,7 @@ export class BidiBrowserContext extends BrowserContext {
 
   constructor(browser: BidiBrowser, browserContextId: string | undefined, options: types.BrowserContextOptions) {
     super(browser, options, browserContextId);
-    if (browser._bidiOptions.proxyAuthentication === 'credentials')
-      this.authenticateProxyViaCredentials();
-    else
+    if (browser._bidiOptions.proxyAuthentication === 'header')
       this.authenticateProxyViaHeader();
   }
 
@@ -236,6 +241,7 @@ export class BidiBrowserContext extends BrowserContext {
   }
 
   override async initialize() {
+    this._browser._validateViewportMode(this._options);
     const promises: Promise<any>[] = [
       super.initialize(),
     ];
@@ -248,6 +254,7 @@ export class BidiBrowserContext extends BrowserContext {
       userContexts: [this._userContextId()],
     }));
     promises.push(this.doUpdateDefaultViewport());
+    promises.push(this.doUpdateDefaultEmulatedMedia());
     if (this._options.geolocation)
       promises.push(this.setGeolocation(this._options.geolocation));
     if (this._options.locale) {
@@ -281,9 +288,10 @@ export class BidiBrowserContext extends BrowserContext {
     return this._bidiPages().map(bidiPage => bidiPage._page);
   }
 
-  override async doCreateNewPage(): Promise<Page> {
+  override async doCreateNewPage(options: { background?: boolean }): Promise<Page> {
     const { context } = await this._browser._browserSession.send('browsingContext.create', {
       type: bidi.BrowsingContext.CreateType.Window,
+      background: options.background,
       userContext: this._browserContextId,
     });
     const page = this._browser._bidiPages.get(context)!._page;
@@ -495,6 +503,17 @@ export class BidiBrowserContext extends BrowserContext {
   }
 
   override async doUpdateDefaultEmulatedMedia() {
+    const features = this._options;
+    const colorScheme =
+      features.colorScheme === 'no-override'
+        ? null
+        : features.colorScheme === 'no-preference'
+          ? undefined
+          : features.colorScheme;
+    await this._browser._browserSession.send('emulation.setMediaFeaturesOverride', {
+      features: { 'prefers-color-scheme': colorScheme },
+      userContexts: [this._userContextId()],
+    });
   }
 
   override async doExposePlaywrightBinding() {
@@ -573,7 +592,7 @@ function toBidiSameSite(sameSite: channels.SetNetworkCookie['sameSite']): bidi.N
   return bidi.Network.SameSite.None;
 }
 
-function getProxyConfiguration(proxySettings?: types.ProxySettings): bidi.Session.ManualProxyConfiguration | undefined {
+function getProxyConfiguration(proxySettings: types.ProxySettings | undefined, bidiOptions: BidiBrowserOptions): bidi.Session.ManualProxyConfiguration | undefined {
   if (!proxySettings)
     return undefined;
 
@@ -599,9 +618,13 @@ function getProxyConfiguration(proxySettings?: types.ProxySettings): bidi.Sessio
     default:
       throw new Error('Invalid proxy server protocol: ' + proxySettings.server);
   }
-  const bypass = proxySettings.bypass ?? process.env.PLAYWRIGHT_PROXY_BYPASS_FOR_TESTING;
-  if (bypass)
-    proxy.noProxy = bypass.split(',');
+  const noProxy = proxySettings.bypass ? proxySettings.bypass.split(',') : [];
+  if (bidiOptions.shouldProxyLoopback?.(proxySettings.bypass))
+    noProxy.unshift('<-loopback>');
+  else if (!proxySettings.bypass && process.env.PLAYWRIGHT_PROXY_BYPASS_FOR_TESTING)
+    noProxy.push(...process.env.PLAYWRIGHT_PROXY_BYPASS_FOR_TESTING.split(','));
+  if (noProxy.length)
+    proxy.noProxy = noProxy;
 
   return proxy;
 }

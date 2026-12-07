@@ -22,7 +22,7 @@ import { actionInContext, codeframeForLanguage, renderCode, substituteSecrets } 
 import { renderModalStates } from './tab';
 import { renderWebMCPToolsYaml, webmcpToolsJSON } from './webmcp';
 
-import { outputDir as resolveOutputDir } from './context';
+import { isSuitableOutputDirectory, outputDir as resolveOutputDir } from './context';
 
 import type * as playwright from '../../..';
 import type * as actions from '@isomorphic/codegen/actions';
@@ -63,16 +63,18 @@ export class Response {
 
   readonly toolName: string;
   readonly toolArgs: Record<string, any>;
+  readonly commandName: string | undefined;
   private _clientWorkspace: string;
   private _imageResults: { data: Buffer, imageType: 'png' | 'jpeg' | 'webp' }[] = [];
   private _raw: boolean;
   private _json: boolean;
   private _writtenFiles = new Set<string>();
 
-  constructor(context: Context, toolName: string, toolArgs: Record<string, any>, options?: { relativeTo?: string, raw?: boolean, json?: boolean }) {
+  constructor(context: Context, toolName: string, toolArgs: Record<string, any>, options?: { relativeTo?: string, raw?: boolean, json?: boolean, commandName?: string }) {
     this._context = context;
     this.toolName = toolName;
     this.toolArgs = toolArgs;
+    this.commandName = options?.commandName;
     this._clientWorkspace = options?.relativeTo ?? context.options.cwd;
     this._json = options?.json ?? false;
     this._raw = this._json || (options?.raw ?? false);
@@ -91,7 +93,7 @@ export class Response {
 
   async resolveClientOutputFile(template: FilenameTemplate, title: string): Promise<ResolvedFile> {
     let fileName: string;
-    if (template.suggestedFilename)
+    if (template.suggestedFilename && (path.isAbsolute(template.suggestedFilename) || isSuitableOutputDirectory(this._context.options, this._clientWorkspace)))
       fileName = await this.resolveClientFilename(template.suggestedFilename);
     else
       fileName = await this._context.outputFile(template, { origin: 'llm' });
@@ -295,7 +297,15 @@ export class Response {
     if (this._includeSnapshot !== 'none' || tabHeaders.some(header => header.changed)) {
       if (tabHeaders.length !== 1)
         addSection('Open tabs', renderTabsMarkdown(tabHeaders));
-      addSection('Page', renderTabMarkdown(tabHeaders.find(h => h.current) ?? tabHeaders[0]));
+      const currentTab = tabHeaders.find(h => h.current) ?? tabHeaders[0];
+      if (currentTab) {
+        addSection('Page', renderTabMarkdown(currentTab));
+      } else if (this._includeSnapshot !== 'none' && !this._errors.length) {
+        const error = ['No open tabs. The page was closed before a snapshot could be captured.'];
+        if (this._context.config.extension)
+          error.push(`Chrome may have detached the debugger because the page contains a frame that extensions are not allowed to debug, for example a frame added by another extension. If so, set that extension's site access to "On click" and navigate again.`);
+        addSection('Error', error);
+      }
     }
 
     // Handle modal states.

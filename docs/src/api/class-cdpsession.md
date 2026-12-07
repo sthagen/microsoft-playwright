@@ -75,7 +75,7 @@ Emitted when the session is closed, either because the target was closed or `ses
 
 ## event: CDPSession.event
 * since: v1.59
-* langs: js
+* langs: js, python
 - argument: <[Object]>
   - `method` <[string]> CDP event name.
   - `params` ?<[Object]> CDP event parameters.
@@ -89,6 +89,47 @@ their names ahead of time.
 session.on('event', ({ method, params }) => {
   console.log(`CDP event: ${method}`, params);
 });
+```
+
+```python async
+session.on("event", lambda event: print("CDP event:", event["method"], event.get("params")))
+```
+
+```python sync
+session.on("event", lambda event: print("CDP event:", event["method"], event.get("params")))
+```
+
+## event: CDPSession.event
+* since: v1.66
+* langs: csharp
+  - alias-csharp: AnyEvent
+- argument: "CDPEvent" <[Object]>
+  - `method` <[string]> CDP event name.
+  - `params` ?<[JsonElement]> CDP event parameters.
+
+Emitted for every CDP event received from the session. Allows subscribing to all CDP events at once without knowing
+their names ahead of time.
+
+**Usage**
+
+```csharp
+session.AnyEvent += (_, e) => Console.WriteLine($"CDP event: {e.Method} {e.Params}");
+```
+
+## event: CDPSession.event
+* since: v1.66
+* langs: java
+- argument: "CDPEvent" <[Object]>
+  - `method` <[string]> CDP event name.
+  - `params` ?<[JsonObject]> CDP event parameters.
+
+Emitted for every CDP event received from the session. Allows subscribing to all CDP events at once without knowing
+their names ahead of time.
+
+**Usage**
+
+```java
+session.onEvent(event -> System.out.println("CDP event: " + event.method + " " + event.params));
 ```
 
 ## async method: CDPSession.detach
@@ -139,6 +180,19 @@ Optional method parameters.
 - `params` ?<[JsonObject]>
 
 Optional method parameters.
+
+### option: CDPSession.send.timeout
+* since: v1.65
+- `timeout` <[float]>
+
+Maximum time in milliseconds to wait for the response. Defaults to `0` - no timeout.
+
+### option: CDPSession.send.signal
+* since: v1.65
+* langs: js
+- `signal` <[AbortSignal]>
+
+Allows to cancel the operation using an [`AbortSignal`](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal). If the signal is aborted, the operation will be aborted and throw an error.
 
 ## method: CDPSession.event
 * since: v1.30

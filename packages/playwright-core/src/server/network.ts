@@ -173,7 +173,7 @@ export function rewriteCookies(cookies: channels.SetNetworkCookie[]): channels.S
       assert(!copy.url.startsWith('data:'), `Data URL page can not have cookie "${c.name}"`);
       const url = new URL(copy.url);
       copy.domain = url.hostname;
-      copy.path = url.pathname.substring(0, url.pathname.lastIndexOf('/') + 1);
+      copy.path = url.pathname.substring(0, url.pathname.lastIndexOf('/')) || '/';
       copy.secure = url.protocol === 'https:';
     }
     return copy;
@@ -281,6 +281,18 @@ export class Request extends SdkObject {
   _setFailureText(failureText: string) {
     this._failureText = failureText;
     this._waitForResponsePromise.resolve(null);
+  }
+
+  _failFromDetachedDocument() {
+    if (this._response) {
+      this._response.setTransferSize(null);
+      this._response.setEncodedBodySize(null);
+      this._response._requestFinished(-1);
+    } else {
+      this.setRawRequestHeaders(null);
+    }
+    const browserName = this._context._browser.options.name;
+    this._setFailureText(browserName === 'firefox' ? 'NS_BINDING_ABORTED' : browserName === 'webkit' ? 'cancelled' : 'net::ERR_ABORTED');
   }
 
   _applyOverrides(overrides: types.NormalizedContinueOverrides) {

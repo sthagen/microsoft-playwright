@@ -43,6 +43,7 @@ export namespace Protocol {
     export type DownloadOptions = {
       behavior?: ("saveToDisk"|"cancel");
       downloadsDir?: string;
+      legacyInterceptor?: boolean;
     };
     export type attachedToTargetPayload = {
       sessionId: string;
@@ -90,6 +91,7 @@ export namespace Protocol {
     export type removeBrowserContextReturnValue = void;
     export type newPageParameters = {
       browserContextId?: string;
+      background?: boolean;
     };
     export type newPageReturnValue = {
       targetId: string;
@@ -183,6 +185,11 @@ export namespace Protocol {
       javaScriptDisabled: boolean;
     };
     export type setJavaScriptDisabledReturnValue = void;
+    export type setIsolatedWorldExtendedPrincipalParameters = {
+      browserContextId?: string;
+      extendedPrincipal: boolean;
+    };
+    export type setIsolatedWorldExtendedPrincipalReturnValue = void;
     export type setLocaleOverrideParameters = {
       browserContextId?: string;
       locale: string|null;
@@ -198,6 +205,7 @@ export namespace Protocol {
       downloadOptions: {
         behavior?: ("saveToDisk"|"cancel");
         downloadsDir?: string;
+        legacyInterceptor?: boolean;
       }|null;
     };
     export type setDownloadOptionsReturnValue = void;
@@ -208,7 +216,7 @@ export namespace Protocol {
     export type setTouchOverrideReturnValue = void;
     export type setDefaultViewportParameters = {
       browserContextId?: string;
-      viewport: {
+      viewport: (("maximized")|{
         viewportSize: {
           width: number;
           height: number;
@@ -219,7 +227,7 @@ export namespace Protocol {
           height: number;
         };
         isMobile?: boolean;
-      }|null;
+      })|null;
     };
     export type setDefaultViewportReturnValue = void;
     export type setInitScriptsParameters = {
@@ -809,6 +817,7 @@ export namespace Protocol {
       executionContextId: string;
       expression: string;
       returnByValue?: boolean;
+      userGesture?: boolean;
     };
     export type evaluateReturnValue = {
       result?: {
@@ -828,6 +837,7 @@ export namespace Protocol {
       executionContextId: string;
       functionDeclaration: string;
       returnByValue?: boolean;
+      userGesture?: boolean;
       args: {
         objectId?: string;
         unserializableValue?: ("Infinity"|"-Infinity"|"-0"|"NaN");
@@ -1059,6 +1069,7 @@ export namespace Protocol {
     "Browser.setBypassCSP": Browser.setBypassCSPParameters;
     "Browser.setIgnoreHTTPSErrors": Browser.setIgnoreHTTPSErrorsParameters;
     "Browser.setJavaScriptDisabled": Browser.setJavaScriptDisabledParameters;
+    "Browser.setIsolatedWorldExtendedPrincipal": Browser.setIsolatedWorldExtendedPrincipalParameters;
     "Browser.setLocaleOverride": Browser.setLocaleOverrideParameters;
     "Browser.setTimezoneOverride": Browser.setTimezoneOverrideParameters;
     "Browser.setDownloadOptions": Browser.setDownloadOptionsParameters;
@@ -1141,6 +1152,7 @@ export namespace Protocol {
     "Browser.setBypassCSP": Browser.setBypassCSPReturnValue;
     "Browser.setIgnoreHTTPSErrors": Browser.setIgnoreHTTPSErrorsReturnValue;
     "Browser.setJavaScriptDisabled": Browser.setJavaScriptDisabledReturnValue;
+    "Browser.setIsolatedWorldExtendedPrincipal": Browser.setIsolatedWorldExtendedPrincipalReturnValue;
     "Browser.setLocaleOverride": Browser.setLocaleOverrideReturnValue;
     "Browser.setTimezoneOverride": Browser.setTimezoneOverrideReturnValue;
     "Browser.setDownloadOptions": Browser.setDownloadOptionsReturnValue;

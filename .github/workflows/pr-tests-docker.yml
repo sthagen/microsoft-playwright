@@ -1,0 +1,23 @@
+name: "PR: tests docker"
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'utils/docker/**'
+      - '.github/workflows/*-tests-docker.yml'
+  pull_request:
+    branches:
+      - main
+      - release-*
+    paths:
+      - 'utils/docker/**'
+      - '.github/workflows/*-tests-docker.yml'
+
+jobs:
+  test_linux_docker:
+    uses: ./.github/workflows/reusable-tests-docker.yml
+    permissions:
+      contents: read
+    secrets: inherit

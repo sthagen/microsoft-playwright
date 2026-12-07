@@ -41,6 +41,39 @@ test('list', async ({ cli, server }) => {
   expect(listOutput).toContain('- default:');
 });
 
+test('list should remove stale registry entries and exit', {
+  annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright-cli/issues/549' },
+}, async ({ cli }, testInfo) => {
+  const registryDir = testInfo.outputPath('registry');
+  await fs.promises.mkdir(registryDir, { recursive: true });
+  for (const guid of ['stale-1', 'stale-2']) {
+    await fs.promises.writeFile(path.join(registryDir, guid), JSON.stringify({
+      playwrightVersion: '0.0.0',
+      title: guid,
+      browser: { guid, browserName: 'chromium', launchOptions: {} },
+      endpoint: testInfo.outputPath(guid + '.sock'),
+    }));
+  }
+
+  const watchLog = testInfo.outputPath('watch.log');
+  const preload = testInfo.outputPath('log-registry-watchers.cjs');
+  await fs.promises.writeFile(preload, `
+    const fs = require('fs');
+    const watch = fs.watch;
+    fs.watch = (...args) => {
+      if (String(args[0]).startsWith(process.env.PWTEST_SERVER_REGISTRY))
+        fs.appendFileSync(${JSON.stringify(watchLog)}, args[0] + '\\n');
+      return watch(...args);
+    };
+  `);
+
+  const { output } = await cli('list', { env: { NODE_OPTIONS: `--require="${preload.replaceAll('\\', '/')}"` } });
+  expect(output).toContain('(no browsers)');
+  expect(await fs.promises.readdir(registryDir)).toEqual([]);
+  // A file watcher on the registry can keep the process alive after the stale entries are removed.
+  expect(fs.existsSync(watchLog)).toBe(false);
+});
+
 test('close', async ({ cli, server }) => {
   await cli('open', server.HELLO_WORLD);
 
@@ -113,8 +146,15 @@ test('delete-data', async ({ cli, server, mcpBrowserNormalized }) => {
   expect(fs.existsSync(dataDir)).toBe(false);
 });
 
-test('delete-data named session', async ({ cli, server, mcpBrowserNormalized }) => {
+test('delete-data named session', {
+  annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright-cli/issues/499' },
+}, async ({ cli, server, mcpBrowserNormalized }) => {
+  await cli('-s', 'mysession-test', 'open', server.HELLO_WORLD, '--persistent');
+  await cli('-s', 'mysession-test', 'localstorage-set', 'k', 'data-of-mysession-test');
+  await cli('-s', 'mysession-test', 'close');
+
   await cli('-s', 'mysession', 'open', server.HELLO_WORLD, '--persistent');
+  await cli('-s', 'mysession', 'close');
 
   const dataDir = path.resolve(await daemonFolder(), 'ud-mysession-' + mcpBrowserNormalized);
   expect(fs.existsSync(dataDir)).toBe(true);
@@ -123,6 +163,10 @@ test('delete-data named session', async ({ cli, server, mcpBrowserNormalized }) 
   expect(output).toContain(`Deleted user data for browser 'mysession'.`);
 
   expect(fs.existsSync(dataDir)).toBe(false);
+
+  await cli('-s', 'mysession-test', 'open', server.HELLO_WORLD, '--persistent');
+  const { output: storageOutput } = await cli('-s', 'mysession-test', 'localstorage-get', 'k');
+  expect(storageOutput).toContain('data-of-mysession-test');
 });
 
 test('delete-data non-existent session', async ({ cli }) => {
@@ -144,29 +188,32 @@ test('session stops when browser exits', async ({ cli, server }) => {
   expect(listAfter).toContain('(no browsers)');
 });
 
-test('session stops when temporary socket directory disappears', async ({ cli, server }) => {
-  test.skip(process.platform === 'win32');
+for (const envName of ['XDG_RUNTIME_DIR', 'TMPDIR']) {
+  test(`session stops when socket directory in ${envName} disappears`, async ({ cli, server }) => {
+    test.skip(process.platform === 'win32');
 
-  // Keep this short because macOS limits Unix socket paths to 103 bytes.
-  const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'p-'));
-  const removedTempDir = tempDir + '.removed';
-  try {
-    const { daemonPid } = await cli('open', server.HELLO_WORLD, {
-      env: {
-        PWTEST_SOCKETS_DIR: '',
-        TMPDIR: tempDir,
-      },
-    });
-    expect(daemonPid).toBeDefined();
-    expect(isProcessAlive(daemonPid)).toBe(true);
+    // Keep this short because macOS limits Unix socket paths to 103 bytes.
+    const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'p-'));
+    const removedTempDir = tempDir + '.removed';
+    try {
+      const { daemonPid } = await cli('open', server.HELLO_WORLD, {
+        env: {
+          PWTEST_SOCKETS_DIR: '',
+          XDG_RUNTIME_DIR: '',
+          [envName]: tempDir,
+        },
+      });
+      expect(daemonPid).toBeDefined();
+      expect(isProcessAlive(daemonPid)).toBe(true);
 
-    await fs.promises.rename(tempDir, removedTempDir);
-    await expect.poll(() => isProcessAlive(daemonPid)).toBe(false);
-  } finally {
-    await fs.promises.rm(tempDir, { force: true, recursive: true });
-    await fs.promises.rm(removedTempDir, { force: true, recursive: true });
-  }
-});
+      await fs.promises.rename(tempDir, removedTempDir);
+      await expect.poll(() => isProcessAlive(daemonPid)).toBe(false);
+    } finally {
+      await fs.promises.rm(tempDir, { force: true, recursive: true });
+      await fs.promises.rm(removedTempDir, { force: true, recursive: true });
+    }
+  });
+}
 
 test('session reopen with different config', async ({ cli, server }, testInfo) => {
   const config = { browser: { contextOptions: { viewport: { width: 700, height: 500 } } } };
@@ -283,6 +330,45 @@ test('list --all lists sessions from all workspaces', async ({ cli, server }, te
   expect(sessionFilesAfterList).not.toContain('session1.session');
   expect(sessionFilesAfterList).toContain('session2.session');
   expect(sessionFilesAfterList).not.toContain('session3.session');
+});
+
+test('list --all and a failed attach list browser profiles available to attach', async ({ cli }, testInfo) => {
+  test.skip(process.platform !== 'linux', 'CHROME_CONFIG_HOME changes the browser folders only on Linux');
+  const configHome = testInfo.outputPath('config');
+  const userDataDir = path.join(configHome, 'google-chrome');
+  const extensionId = 'mmlmfjhmonkocbjadbfplnigmagldckm';
+  await fs.promises.mkdir(path.join(userDataDir, 'Default', 'Extensions', extensionId), { recursive: true });
+  await fs.promises.mkdir(path.join(userDataDir, 'Profile 1'), { recursive: true });
+  await fs.promises.writeFile(path.join(userDataDir, 'Local State'), JSON.stringify({
+    profile: { info_cache: { 'Default': { name: 'Work' }, 'Profile 1': { name: 'Profile 2', gaia_name: 'Jane Doe', user_name: 'jane@example.com' } } },
+  }));
+  const env = { CHROME_CONFIG_HOME: configHome, PWTEST_CLI_CHANNEL_SCAN_DISABLED_FOR_TEST: '' };
+  const listing = `### Browsers available to attach
+- chrome:
+  - data-dir: ${userDataDir}
+  - attach (remote debugging): enable at chrome://inspect/#remote-debugging
+
+### Browser profiles available to attach
+- chrome - Work:
+  - profile-dir: ${path.join(userDataDir, 'Default')}
+  - attach (extension): \`playwright-cli attach --cdp="extension://chrome/Default"\`
+
+- chrome - Jane Doe (jane@example.com):
+  - profile-dir: ${path.join(userDataDir, 'Profile 1')}
+  - attach (extension): install at https://chromewebstore.google.com/detail/playwright-extension/${extensionId}`;
+
+  const list = await cli('list', '--all', { env });
+  expect(list.output).toContain(listing);
+
+  const cdp = await cli('attach', '--cdp=remote-debugging://chrome', { env });
+  expect(cdp.exitCode).toBe(1);
+  expect(cdp.error).toContain(`DevToolsActivePort file not found at ${path.join(userDataDir, 'DevToolsActivePort')}`);
+  expect(cdp.error).toContain(listing);
+
+  const extension = await cli('attach', '--cdp=extension://chrome/Profile 1', { env });
+  expect(extension.exitCode).toBe(1);
+  expect(extension.error).toContain(`Playwright Extension not found in "${path.join(userDataDir, 'Profile 1')}"`);
+  expect(extension.error).toContain(listing);
 });
 
 test('newer client with older daemon is compatible', async ({ cli, server }) => {

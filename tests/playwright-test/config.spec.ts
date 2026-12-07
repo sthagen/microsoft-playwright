@@ -15,13 +15,14 @@
  */
 
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { test, expect } from './playwright-test-fixtures';
 
 test('should be able to define config', async ({ runInlineTest }) => {
   const result = await runInlineTest({
     'playwright.config.ts': `
-      module.exports = { timeout: 12345 };
+      export default { timeout: 12345 };
     `,
     'a.test.ts': `
       import { test, expect } from '@playwright/test';
@@ -38,7 +39,7 @@ test('should be able to define config', async ({ runInlineTest }) => {
 test('should prioritize project timeout', async ({ runInlineTest }) => {
   const result = await runInlineTest({
     'playwright.config.ts': `
-      module.exports = { timeout: 500, projects: [{ timeout: 10000}, {}] };
+      export default { timeout: 500, projects: [{ timeout: 10000}, {}] };
     `,
     'a.test.ts': `
       import { test, expect } from '@playwright/test';
@@ -57,7 +58,7 @@ test('should prioritize project timeout', async ({ runInlineTest }) => {
 test('should prioritize command line timeout over project timeout', async ({ runInlineTest }) => {
   const result = await runInlineTest({
     'playwright.config.ts': `
-      module.exports = { projects: [{ timeout: 10000}] };
+      export default { projects: [{ timeout: 10000}] };
     `,
     'a.test.ts': `
       import { test, expect } from '@playwright/test';
@@ -75,7 +76,7 @@ test('should prioritize command line timeout over project timeout', async ({ run
 test('should support failOnFlakyTests config option', async ({ runInlineTest }) => {
   const result = await runInlineTest({
     'playwright.config.ts': `
-        module.exports = {
+        export default {
           failOnFlakyTests: true,
           retries: 1,
           reporter: [['line'], ['./reporter.js']],
@@ -104,7 +105,7 @@ test('should read config from --config, resolve relative testDir', async ({ runI
   const result = await runInlineTest({
     'my.config.ts': `
       import * as path from 'path';
-      module.exports = {
+      export default {
         testDir: 'dir',
       };
     `,
@@ -129,7 +130,7 @@ test('should read config from --config, resolve relative testDir', async ({ runI
 test('should default testDir to the config file', async ({ runInlineTest }) => {
   const result = await runInlineTest({
     'dir/my.config.ts': `
-      module.exports = {};
+      export default {};
     `,
     'a.test.ts': `
       import { test, expect } from '@playwright/test';
@@ -153,7 +154,7 @@ test('should be able to set reporters', async ({ runInlineTest }, testInfo) => {
   const reportFile = testInfo.outputPath('my-report.json');
   const result = await runInlineTest({
     'playwright.config.ts': `
-      module.exports = {
+      export default {
         reporter: [
           ['json', { outputFile: ${JSON.stringify(reportFile)} }],
           ['list'],
@@ -176,7 +177,7 @@ test('should support different testDirs', async ({ runInlineTest }) => {
   const result = await runInlineTest({
     'playwright.config.ts': `
       import * as path from 'path';
-      module.exports = { projects: [
+      export default { projects: [
         { testDir: __dirname },
         { testDir: 'dir' },
       ] };
@@ -208,7 +209,7 @@ test('should allow root testDir and use it for relative paths', async ({ runInli
   const result = await runInlineTest({
     'config/config.ts': `
       import * as path from 'path';
-      module.exports = {
+      export default {
         testDir: path.join(__dirname, '..'),
         projects: [{ testDir: path.join(__dirname, '..', 'dir') }]
       };
@@ -239,7 +240,7 @@ test('should throw when test() is called in config file', async ({ runInlineTest
     'playwright.config.ts': `
       import { test, expect } from '@playwright/test';
       test('hey', () => {});
-      module.exports = {};
+      export default {};
     `,
     'a.test.ts': `
       import { test, expect } from '@playwright/test';
@@ -253,7 +254,7 @@ test('should throw when test() is called in config file', async ({ runInlineTest
 test('should filter by project, case-insensitive', async ({ runInlineTest }) => {
   const { passed, failed, outputLines, skipped } = await runInlineTest({
     'playwright.config.ts': `
-      module.exports = { projects: [
+      export default { projects: [
         { name: 'suite1' },
         { name: 'suite2' },
       ] };
@@ -299,7 +300,7 @@ test('should filter by project wildcard', async ({ runInlineTest }) => {
 test('should print nice error when the project wildcard does not match anything', async ({ runInlineTest }) => {
   const { output, exitCode } = await runInlineTest({
     'playwright.config.ts': `
-      module.exports = { projects: [
+      export default { projects: [
         { name: 'suite1' },
         { name: 'suite2' },
       ] };
@@ -312,7 +313,7 @@ test('should print nice error when the project wildcard does not match anything'
     `
   }, { '--project': ['not*found'] });
   expect(exitCode).toBe(1);
-  expect(output).toContain('Error: No projects matched. Available projects: "suite1", "suite2"');
+  expect(output).toContain('No projects matched. Available projects: "suite1", "suite2"');
 });
 
 test('should filter by project wildcard and exact name', async ({ runInlineTest }) => {
@@ -405,7 +406,7 @@ test('should match non-default project by wildcard', async ({ runInlineTest }) =
 test('should print nice error when project is unknown', async ({ runInlineTest }) => {
   const { output, exitCode } = await runInlineTest({
     'playwright.config.ts': `
-      module.exports = { projects: [
+      export default { projects: [
         { name: 'suite1' },
         { name: 'suite2' },
       ] };
@@ -424,7 +425,7 @@ test('should print nice error when project is unknown and launching UI mode', as
   test.setTimeout(5000);
   const { output, exitCode } = await runInlineTest({
     'playwright.config.ts': `
-      module.exports = { projects: [
+      export default { projects: [
         { name: 'suite1' },
         { name: 'suite2' },
       ] };
@@ -441,7 +442,7 @@ test('should print nice error when project is unknown and launching UI mode', as
 test('should filter by project list, case-insensitive', async ({ runInlineTest }) => {
   const { passed, failed, outputLines, skipped } = await runInlineTest({
     'playwright.config.ts': `
-      module.exports = { projects: [
+      export default { projects: [
         { name: 'suite1' },
         { name: 'suite2' },
         { name: 'suite3' },
@@ -464,7 +465,7 @@ test('should filter by project list, case-insensitive', async ({ runInlineTest }
 test('should filter when duplicate project names exist', async ({ runInlineTest }) => {
   const { passed, failed, outputLines, skipped } = await runInlineTest({
     'playwright.config.ts': `
-      module.exports = { projects: [
+      export default { projects: [
         { name: 'suite1' },
         { name: 'suite2' },
         { name: 'suite1' },
@@ -487,7 +488,7 @@ test('should filter when duplicate project names exist', async ({ runInlineTest 
 test('should print nice error when some of the projects are unknown', async ({ runInlineTest }) => {
   const { output, exitCode } = await runInlineTest({
     'playwright.config.ts': `
-      module.exports = { projects: [
+      export default { projects: [
         { name: 'suite1' },
         { name: 'suite2' },
       ] };
@@ -506,7 +507,7 @@ test('should print nice error when some of the projects are unknown', async ({ r
 test('should print nice error when project name is not stable', async ({ runInlineTest }) => {
   const { output, exitCode } = await runInlineTest({
     'playwright.config.ts': `
-      module.exports = { projects: [
+      export default { projects: [
         { name: \`calculated \$\{Date.now()\}\` },
       ] };
     `,
@@ -542,7 +543,7 @@ test('should work without config file', async ({ runInlineTest }) => {
 test('should inherit use options in projects', async ({ runInlineTest }) => {
   const result = await runInlineTest({
     'playwright.config.ts': `
-      module.exports = {
+      export default {
         use: { foo: 'config' },
         projects: [{
           use: { bar: 'project' },
@@ -566,7 +567,7 @@ test('should inherit use options in projects', async ({ runInlineTest }) => {
 test('should support ignoreSnapshots config option', async ({ runInlineTest }) => {
   const result = await runInlineTest({
     'playwright.config.ts': `
-      module.exports = {
+      export default {
         ignoreSnapshots: true,
         projects: [
           { name: 'p1' },
@@ -590,27 +591,47 @@ test('should support ignoreSnapshots config option', async ({ runInlineTest }) =
   expect(result.output).toContain(`pass-1-p2.txt, writing actual.`);
 });
 
-test('should validate workers option set to percent', async ({ runInlineTest }, testInfo) => {
+test('should validate workers option set to percent', { annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright/issues/44264' } }, async ({ runInlineTest }, testInfo) => {
+  const percentWorkers = Math.max(1, Math.floor(os.cpus().length / 2));
   const result = await runInlineTest({
     'playwright.config.ts': `
-      module.exports = {
-        workers: '50%'
+      export default {
+        workers: '50%',
+        reporter: [['./reporter.ts']],
+        projects: [
+          { name: 'limited', workers: 10 },
+          { name: 'percent', workers: '50%' },
+          { name: 'unlimited' },
+        ],
       };
+    `,
+    'reporter.ts': `
+      import type { FullConfig, Reporter } from '@playwright/test/reporter';
+      export default class implements Reporter {
+        onBegin(config: FullConfig) {
+          console.log('project workers: ' + config.projects.map(p => p.name + '=' + p.workers).join(', '));
+        }
+      }
     `,
     'a.test.ts': `
       import { test, expect } from '@playwright/test';
-      test('pass', async () => {
+      test('pass', async ({}, testInfo) => {
+        expect(testInfo.project.workers).toBe({
+          limited: 10,
+          percent: ${percentWorkers},
+          unlimited: undefined,
+        }[testInfo.project.name]);
       });
     `
-  });
+  }, { reporter: '' });
   expect(result.exitCode).toBe(0);
-  expect(result.passed).toBe(1);
+  expect(result.output).toContain('project workers: limited=10, percent=' + percentWorkers + ', unlimited=undefined');
 });
 
 test('should throw when workers option is invalid', async ({ runInlineTest }) => {
   const result = await runInlineTest({
     'playwright.config.ts': `
-        module.exports = {
+        export default {
           workers: ''
         };
       `,
@@ -627,7 +648,7 @@ test('should throw when workers option is invalid', async ({ runInlineTest }) =>
 
 test('should throw when workers is negative via CLI (regression for #39938)', async ({ runInlineTest }) => {
   const result = await runInlineTest({
-    'playwright.config.ts': `module.exports = {};`,
+    'playwright.config.ts': `export default {};`,
     'a.test.ts': `
       import { test } from '@playwright/test';
       test('pass', () => {});
@@ -639,7 +660,7 @@ test('should throw when workers is negative via CLI (regression for #39938)', as
 
 test('should throw when workers is an invalid percentage via CLI (regression for #41679)', async ({ runInlineTest }) => {
   const result = await runInlineTest({
-    'playwright.config.ts': `module.exports = {};`,
+    'playwright.config.ts': `export default {};`,
     'a.test.ts': `
       import { test, expect } from '@playwright/test';
       test('fails', () => { expect(1).toBe(2); });
@@ -649,10 +670,45 @@ test('should throw when workers is an invalid percentage via CLI (regression for
   expect(result.output).toContain('Workers abc% must be a number or percentage.');
 });
 
+test('should validate non-negative CLI options', { annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright/issues/44488' } }, async ({ runInlineTest }) => {
+  const invalidOptions = {
+    'retries': 'abc',
+    'timeout': '-5',
+    'repeat-each': '5ms',
+    'max-failures': '',
+    'global-timeout': 'Infinity',
+  };
+  for (const [option, value] of Object.entries(invalidOptions)) {
+    const result = await runInlineTest({
+      'a.test.ts': `
+        import { test } from '@playwright/test';
+        test('pass', () => {});
+      `,
+    }, { [option]: value });
+    expect.soft(result.exitCode, `--${option}=${value}`).toBe(1);
+    expect.soft(result.output).toContain(`--${option} must be a non-negative number`);
+  }
+
+  const result = await runInlineTest({}, {
+    'retries': 0,
+    'timeout': 0,
+    'repeat-each': 0,
+    'max-failures': 0,
+    'global-timeout': 0,
+    'pass-with-no-tests': true,
+  });
+  expect(result.exitCode).toBe(0);
+  expect(result.report.config).toMatchObject({
+    globalTimeout: 0,
+    maxFailures: 0,
+    projects: [{ repeatEach: 0, retries: 0, timeout: 0 }],
+  });
+});
+
 test('should work with undefined values and base', async ({ runInlineTest }) => {
   const result = await runInlineTest({
     'playwright.config.ts': `
-      module.exports = {
+      export default {
         updateSnapshots: undefined,
       };
     `,
@@ -839,7 +895,7 @@ test('should throw on invalid --tsconfig', async ({ runInlineTest }) => {
 test('should expose process.argv as config.argv and not pollute test discovery', async ({ runInlineTest }) => {
   const result = await runInlineTest({
     'playwright.config.ts': `
-      module.exports = {};
+      export default {};
     `,
     'a.test.ts': `
       import { test, expect } from '@playwright/test';
@@ -859,13 +915,13 @@ test('should expose process.argv as config.argv and not pollute test discovery',
 test('config.argv should be visible in globalSetup and reporter', async ({ runInlineTest }) => {
   const result = await runInlineTest({
     'playwright.config.ts': `
-      module.exports = {
+      export default {
         globalSetup: './global-setup.ts',
         reporter: './my-reporter.ts',
       };
     `,
     'global-setup.ts': `
-      module.exports = async (config) => {
+      export default async (config) => {
         console.log('GLOBAL_SETUP_HAS_ARG=' + config.argv.includes('--build-path=/foo'));
       };
     `,
@@ -875,7 +931,7 @@ test('config.argv should be visible in globalSetup and reporter', async ({ runIn
           console.log('REPORTER_HAS_ARG=' + config.argv.includes('--build-path=/foo'));
         }
       }
-      module.exports = MyReporter;
+      export default MyReporter;
     `,
     'a.test.ts': `
       import { test, expect } from '@playwright/test';

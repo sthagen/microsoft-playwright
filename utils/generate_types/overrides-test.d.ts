@@ -23,7 +23,7 @@ export type FailuresReporterOptions = { omitTags?: boolean };
 export type LineReporterOptions = { omitTags?: boolean };
 export type ListReporterOptions = { printSteps?: boolean, printFailuresInline?: boolean, omitTags?: boolean };
 export type GitHubReporterOptions = { omitTags?: boolean };
-export type JUnitReporterOptions = { outputFile?: string, stripANSIControlSequences?: boolean, includeProjectInTestName?: boolean, includeRetries?: boolean, omitTags?: boolean, onlyFailures?: boolean };
+export type JUnitReporterOptions = { outputFile?: string, stripANSIControlSequences?: boolean, includeProjectInTestName?: boolean, includeRetries?: boolean, omitTags?: boolean, onlyFailures?: boolean, addFileAttribute?: boolean, fileRoot?: string };
 export type JsonReporterOptions = { outputFile?: string, onlyFailures?: boolean };
 export type PerfettoReporterOptions = { outputFile?: string };
 export type HtmlReporterOptions = {
@@ -59,6 +59,7 @@ type UseOptions<TestArgs, WorkerArgs> = Partial<WorkerArgs> & Partial<TestArgs>;
 
 interface TestProject<TestArgs = {}, WorkerArgs = {}> {
   use?: UseOptions<TestArgs, WorkerArgs>;
+  webServer?: TestConfigWebServer | TestConfigWebServer[];
 }
 
 export interface Project<TestArgs = {}, WorkerArgs = {}> extends TestProject<TestArgs, WorkerArgs> {
@@ -66,6 +67,7 @@ export interface Project<TestArgs = {}, WorkerArgs = {}> extends TestProject<Tes
 
 export interface FullProject<TestArgs = {}, WorkerArgs = {}> {
   use: UseOptions<PlaywrightTestOptions & TestArgs, PlaywrightWorkerOptions & WorkerArgs>;
+  webServer: TestConfigWebServer[];
 }
 
 type LiteralUnion<T extends U, U = string> = T | (U & { zz_IGNORE_ME?: never });
@@ -302,6 +304,7 @@ export interface PlaywrightTestOptions {
   isMobile: boolean;
   javaScriptEnabled: boolean;
   locale: string | undefined;
+  locateOnlyVisible: boolean;
   offline: boolean;
   permissions: string[] | undefined;
   proxy: Proxy | undefined;
@@ -310,7 +313,7 @@ export interface PlaywrightTestOptions {
   storageState: StorageState | undefined;
   timezoneId: string | undefined;
   userAgent: string | undefined;
-  viewport: ViewportSize | null;
+  viewport: ViewportSize | 'maximized' | null;
   baseURL: string | undefined;
   contextOptions: BrowserContextOptions;
   actionTimeout: number;

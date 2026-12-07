@@ -37,7 +37,7 @@ class JSONReporter implements ReporterV2 {
 
   constructor(options: JsonReporterOptions & CommonReporterOptions) {
     this._resolvedOutputFile = resolveOutputFile('JSON', options)?.outputFile;
-    this._testFilter = createTestFilter(options);
+    this._testFilter = createTestFilter(options, 'JSON');
   }
 
   version(): 'v2' {
@@ -156,11 +156,13 @@ class JSONReporter implements ReporterV2 {
     }
 
     for (const spec of from.specs || []) {
-      const toSpec = to.specs.find(s => s.title === spec.title && s.file === toPosixPath(path.relative(this.config.rootDir, spec.file)) && s.line === spec.line && s.column === spec.column);
-      if (toSpec)
+      const toSpec = to.specs.find(s => s.title === spec.title && this._locationMatches(s, spec));
+      if (toSpec) {
         toSpec.tests.push(...spec.tests);
-      else
+        toSpec.ok &&= spec.ok;
+      } else {
         to.specs.push(spec);
+      }
     }
   }
 

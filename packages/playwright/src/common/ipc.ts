@@ -31,12 +31,10 @@ export type ConfigCLIOverrides = {
   globalTimeout?: number;
   maxFailures?: number;
   outputDir?: string;
-  pause?: boolean;
   quiet?: boolean;
   repeatEach?: number;
   retries?: number;
   reporter?: ReporterDescription[];
-  reporterOnlyFailures?: boolean;
   additionalReporters?: ReporterDescription[];
   shard?: { current: number, total: number };
   shuffle?: string;
@@ -96,10 +94,7 @@ export type TestInfoErrorPayload = {
 export type TestPausedPayload = {
   testId: string;
   errors: TestInfoErrorPayload[];
-  status: TestStatus;
 };
-
-export type ResumePayload = {};
 
 export type CustomMessageRequestPayload = {
   testId: string;
@@ -176,7 +171,7 @@ export function serializeConfig(config: FullConfigInternal, passCompilationCache
   const result: SerializedConfig = {
     location: { configDir: config.configDir, resolvedConfigFile: config.config.configFile },
     configCLIOverrides: config.configCLIOverrides,
-    compilationCache: passCompilationCache ? serializeCompilationCache() : undefined,
+    compilationCache: passCompilationCache ? serializeCompilationCache({ includeFileDependencies: false }) : undefined,
   };
 
   try {

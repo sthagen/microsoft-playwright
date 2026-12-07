@@ -67,11 +67,14 @@ const attach = declareCommand({
     name: z.string().optional().describe('Bound browser name to attach to'),
   }),
   options: z.object({
-    cdp: z.string().optional().describe('Connect to an existing browser via CDP endpoint URL.'),
+    cdp: z.string().optional().describe('Connect to an existing browser via CDP endpoint URL, or via a URL from "list --all", such as remote-debugging://chrome or extension://chrome.'),
     endpoint: z.string().optional().describe('Playwright browser server endpoint to attach to.'),
     extension: z.union([z.boolean(), z.string()]).optional().describe('Connect to browser extension, optionally specify browser name (e.g. --extension=chrome)'),
+    ['profile-dir-name']: z.string().optional().describe('With --extension, name of the profile directory to connect to, as shown by "list --all". Defaults to the Default profile directory.'),
     config: z.string().optional().describe('Path to the configuration file, defaults to .playwright/cli.config.json'),
-    session: z.string().optional().describe('Session name (defaults to bound browser name or "default")'),
+    session: z.string().optional().describe('Session name (defaults to bound browser name or "default"). With --extension, it is the title of the tab group.'),
+    ['session-color']: z.string().optional().describe('With --extension, color of the tab group of the session: blue, red, yellow, green, pink, purple, cyan or orange.'),
+    ['no-tab-group']: z.boolean().optional().describe('With --extension, do not put the tabs of the session into a tab group.'),
     ['idle-timeout']: numberArg.optional().describe('Detach after this many milliseconds without a command. Attached browsers are never detached by default.'),
   }),
   toolName: 'browser_snapshot',
@@ -92,6 +95,9 @@ const detach = declareCommand({
   description: 'Detach from an attached browser',
   category: 'core',
   args: z.object({}),
+  options: z.object({
+    ['close-tabs']: z.boolean().optional().describe('With --extension, close the tabs of the session before detaching.'),
+  }),
   toolName: '',
   toolParams: () => ({}),
 });
@@ -441,9 +447,10 @@ const evaluate = declareCommand({
   }),
   options: z.object({
     filename: z.string().optional().describe('Save evaluation result to a file instead of returning it in the response.'),
+    format: z.enum(['json', 'string', 'default']).optional().describe('Result format: json (JSON.stringify), string (String), or default (JSON for JSON-compatible values, JavaScript inspection otherwise).'),
   }),
   toolName: 'browser_evaluate',
-  toolParams: ({ func, target, filename }) => ({ function: func, filename, target }),
+  toolParams: ({ func, target, filename, format }) => ({ function: func, filename, target, format }),
 });
 
 const dialogAccept = declareCommand({
@@ -713,13 +720,17 @@ const cookieSet = declareCommand({
 
 const cookieDelete = declareCommand({
   name: 'cookie-delete',
-  description: 'Delete a specific cookie',
+  description: 'Delete a specific cookie (optionally only on a given domain/path)',
   category: 'storage',
   args: z.object({
     name: z.string().describe('Cookie name'),
   }),
+  options: z.object({
+    domain: z.string().optional().describe('Only delete the cookie on this domain'),
+    path: z.string().optional().describe('Only delete the cookie on this path'),
+  }),
   toolName: 'browser_cookie_delete',
-  toolParams: ({ name }) => ({ name }),
+  toolParams: ({ name, domain, path }) => ({ name, domain, path }),
 });
 
 const cookieClear = declareCommand({
@@ -943,10 +954,11 @@ const consoleList = declareCommand({
     ['min-level']: z.string().optional().describe('Level of the console messages to return. Each level includes the messages of more severe levels. Defaults to "info".'),
   }),
   options: z.object({
+    all: z.boolean().optional().describe('Whether to return all console messages since the beginning of the session, not just since the last navigation'),
     clear: z.boolean().optional().describe('Whether to clear the console list'),
   }),
   toolName: ({ clear }) => clear ? 'browser_console_clear' : 'browser_console_messages',
-  toolParams: ({ ['min-level']: level, clear }) => clear ? ({}) : ({ level }),
+  toolParams: ({ ['min-level']: level, all, clear }) => clear ? ({}) : ({ level, all }),
 });
 
 const networkRequests = declareCommand({
@@ -957,10 +969,11 @@ const networkRequests = declareCommand({
   options: z.object({
     static: z.boolean().optional().describe('Whether to include successful static resources like images, fonts, scripts, etc. Defaults to false.'),
     filter: z.string().optional().describe('Only return requests whose URL matches this regexp (e.g. "/api/.*user").'),
+    all: z.boolean().optional().describe('Whether to return all network requests since the beginning of the session, not just since the last navigation'),
     clear: z.boolean().optional().describe('Whether to clear the network list'),
   }),
   toolName: ({ clear }) => clear ? 'browser_network_clear' : 'browser_network_requests',
-  toolParams: ({ static: s, filter, clear }) => clear ? ({}) : ({ static: s, filter }),
+  toolParams: ({ static: s, filter, all, clear }) => clear ? ({}) : ({ static: s, filter, all }),
 });
 
 const filenameOption = z.string().optional().describe('Filename to save the result to. If not provided, output is returned as text.');

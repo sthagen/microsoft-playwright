@@ -24,7 +24,7 @@ export type FailuresReporterOptions = { omitTags?: boolean };
 export type LineReporterOptions = { omitTags?: boolean };
 export type ListReporterOptions = { printSteps?: boolean, printFailuresInline?: boolean, omitTags?: boolean };
 export type GitHubReporterOptions = { omitTags?: boolean };
-export type JUnitReporterOptions = { outputFile?: string, stripANSIControlSequences?: boolean, includeProjectInTestName?: boolean, includeRetries?: boolean, omitTags?: boolean, onlyFailures?: boolean };
+export type JUnitReporterOptions = { outputFile?: string, stripANSIControlSequences?: boolean, includeProjectInTestName?: boolean, includeRetries?: boolean, omitTags?: boolean, onlyFailures?: boolean, addFileAttribute?: boolean, fileRoot?: string };
 export type JsonReporterOptions = { outputFile?: string, onlyFailures?: boolean };
 export type PerfettoReporterOptions = { outputFile?: string };
 export type HtmlReporterOptions = {
@@ -69,6 +69,9 @@ type UseOptions<TestArgs, WorkerArgs> = Partial<WorkerArgs> & Partial<TestArgs>;
  * [configuration file](https://playwright.dev/docs/test-configuration). Note that all properties of
  * [TestProject](https://playwright.dev/docs/api/class-testproject) are available in the top-level
  * [TestConfig](https://playwright.dev/docs/api/class-testconfig), in which case they are shared between all projects.
+ * The exception is
+ * [testProject.webServer](https://playwright.dev/docs/api/class-testproject#test-project-web-server): top-level
+ * servers are started separately, for the whole run.
  *
  * Here is an example configuration that runs every test in Chromium, Firefox and WebKit, both Desktop and Mobile
  * versions.
@@ -138,6 +141,54 @@ interface TestProject<TestArgs = {}, WorkerArgs = {}> {
    * all projects.
    */
   use?: UseOptions<TestArgs, WorkerArgs>;
+  /**
+   * Launch a development web server (or multiple) for this project. Accepts the same options as
+   * [testConfig.webServer](https://playwright.dev/docs/api/class-testconfig#test-config-web-server).
+   *
+   * Project servers are added to the top-level servers, not inherited from them or used to replace them. They start
+   * after `globalSetup` and stop before its returned teardown function and `globalTeardown`. In the command line,
+   * project selection controls which servers start, including servers for dependencies and teardown projects. Test
+   * filters and sharding do not affect server startup. Listing tests does not start project servers. In UI mode and VS
+   * Code, all project servers start with global setup and stay alive across test runs until global teardown or
+   * configuration reload.
+   *
+   * [fullProject.webServer](https://playwright.dev/docs/api/class-fullproject#full-project-web-server) exposes these
+   * settings as an array, including in `globalSetup`. Project servers are not available during `globalSetup` or
+   * `globalTeardown`.
+   *
+   * For a single server with `port` and no `url`, the project's
+   * [testOptions.baseURL](https://playwright.dev/docs/api/class-testoptions#test-options-base-url) defaults to
+   * `http://localhost:<port>`. An explicitly configured `baseURL` takes precedence. For arrays or servers with `url`,
+   * configure `baseURL` explicitly.
+   *
+   * **Usage**
+   *
+   * ```js
+   * // playwright.config.ts
+   * import { defineConfig } from '@playwright/test';
+   *
+   * export default defineConfig({
+   *   projects: [
+   *     {
+   *       name: 'local',
+   *       webServer: {
+   *         command: 'npm run start',
+   *         url: 'http://localhost:3000',
+   *         reuseExistingServer: !process.env.CI,
+   *       },
+   *       use: { baseURL: 'http://localhost:3000' },
+   *     },
+   *     {
+   *       name: 'production',
+   *       use: { baseURL: 'https://production.example' },
+   *     },
+   *   ],
+   * });
+   * ```
+   *
+   * Running `npx playwright test --project=production` does not start the local server.
+   */
+  webServer?: TestConfigWebServer | TestConfigWebServer[];
   /**
    * Whether the project runs when no `--project` command line option is passed. Defaults to `true`.
    *
@@ -486,13 +537,27 @@ interface TestProject<TestArgs = {}, WorkerArgs = {}> {
    * The maximum number of retry attempts given to failed tests. Learn more about
    * [test retries](https://playwright.dev/docs/test-retries#retries).
    *
+   * Set to a list to make the number of retries depend on the error, see
+   * [testConfig.retries](https://playwright.dev/docs/api/class-testconfig#test-config-retries).
+   *
    * Use [test.describe.configure([options])](https://playwright.dev/docs/api/class-test#test-describe-configure) to
    * change the number of retries for a specific file or a group of tests.
    *
    * Use [testConfig.retries](https://playwright.dev/docs/api/class-testconfig#test-config-retries) to change this
    * option for all projects.
    */
-  retries?: number;
+  retries?: number|Array<{
+    /**
+     * The maximum number of retries given to a failed test when this entry applies.
+     */
+    count: number;
+
+    /**
+     * Regular expression matched against the error messages of the failed attempt. An entry without a condition always
+     * applies.
+     */
+    condition?: RegExp;
+  }>;
 
   /**
    * The base directory, relative to the config file, for snapshot files created with `toMatchSnapshot`. Defaults to
@@ -818,6 +883,13 @@ export interface FullProject<TestArgs = {}, WorkerArgs = {}> {
    */
   use: UseOptions<PlaywrightTestOptions & TestArgs, PlaywrightWorkerOptions & WorkerArgs>;
   /**
+   * The servers configured in
+   * [testProject.webServer](https://playwright.dev/docs/api/class-testproject#test-project-web-server), normalized to
+   * an array. Does not include top-level servers. This property is an empty array in merged reports because server
+   * configuration is not serialized.
+   */
+  webServer: TestConfigWebServer[];
+  /**
    * See [testProject.dependencies](https://playwright.dev/docs/api/class-testproject#test-project-dependencies).
    */
   dependencies: Array<string>;
@@ -858,7 +930,8 @@ export interface FullProject<TestArgs = {}, WorkerArgs = {}> {
   repeatEach: number;
 
   /**
-   * See [testProject.retries](https://playwright.dev/docs/api/class-testproject#test-project-retries).
+   * See [testProject.retries](https://playwright.dev/docs/api/class-testproject#test-project-retries). When retries are
+   * configured as a list, this is the largest `count` in the list.
    */
   retries: number;
 
@@ -891,6 +964,15 @@ export interface FullProject<TestArgs = {}, WorkerArgs = {}> {
    * See [testProject.timeout](https://playwright.dev/docs/api/class-testproject#test-project-timeout).
    */
   timeout: number;
+
+  /**
+   * The project-specific worker limit from
+   * [testProject.workers](https://playwright.dev/docs/api/class-testproject#test-project-workers), with percentages
+   * resolved to a number. This is `undefined` when no project-specific limit is configured. The global
+   * [fullConfig.workers](https://playwright.dev/docs/api/class-fullconfig#full-config-workers) limit still applies, so
+   * this value can be larger than the number of workers available to the project.
+   */
+  workers?: number;
 }
 
 type LiteralUnion<T extends U, U = string> = T | (U & { zz_IGNORE_ME?: never });
@@ -989,6 +1071,10 @@ interface TestConfig<TestArgs = {}, WorkerArgs = {}> {
   /**
    * Launch a development web server (or multiple) during the tests.
    *
+   * Top-level servers start before `globalSetup` and stop after `globalTeardown`, regardless of project selection. To
+   * start servers only for particular projects, use
+   * [testProject.webServer](https://playwright.dev/docs/api/class-testproject#test-project-web-server).
+   *
    * **Details**
    *
    * If the port is specified, Playwright Test will wait for it to be available on `127.0.0.1` or `::1`, before running
@@ -1083,7 +1169,7 @@ interface TestConfig<TestArgs = {}, WorkerArgs = {}> {
    * ```js
    * import { test, expect } from '@playwright/test';
    *
-   * test.use({ baseUrl: `http://localhost:${process.env.MY_SERVER_PORT ?? 3000}` });
+   * test.use({ baseURL: `http://localhost:${process.env.MY_SERVER_PORT ?? 3000}` });
    *
    * test('homepage', async ({ page }) => {
    *   await page.goto('/');
@@ -1685,6 +1771,12 @@ interface TestConfig<TestArgs = {}, WorkerArgs = {}> {
    * The maximum number of retry attempts given to failed tests. By default failing tests are not retried. Learn more
    * about [test retries](https://playwright.dev/docs/test-retries#retries).
    *
+   * When set to a list, the number of retries depends on the error. After each failed attempt, Playwright takes the
+   * largest `count` among the entries that apply, and retries the test when it has run fewer times than that. The
+   * latest failed attempt decides: a test that first fails with a matching error and then with a different one only
+   * gets the retries of the latter. Worker crashes and timeouts are matched by their error message like any other
+   * failure.
+   *
    * **Usage**
    *
    * ```js
@@ -1696,18 +1788,46 @@ interface TestConfig<TestArgs = {}, WorkerArgs = {}> {
    * });
    * ```
    *
+   * Retry any failure once, and up to three times when the browser or the worker crashed:
+   *
+   * ```js
+   * // playwright.config.ts
+   * import { defineConfig } from '@playwright/test';
+   *
+   * export default defineConfig({
+   *   retries: [
+   *     { count: 1 },
+   *     { count: 3, condition: /Target crashed|worker process exited unexpectedly/ },
+   *   ],
+   * });
+   * ```
+   *
    */
-  retries?: number;
+  retries?: number|Array<{
+    /**
+     * The maximum number of retries given to a failed test when this entry applies.
+     */
+    count: number;
+
+    /**
+     * Regular expression matched against the error messages of the failed attempt. An entry without a condition always
+     * applies.
+     */
+    condition?: RegExp;
+  }>;
 
   /**
    * Controls when failed tests are retried. Defaults to `'immediate'`.
    * - `'immediate'` - A failed test is retried as soon as a worker is available, interleaved with the rest of the
    *   run. This is the default.
+   * - `'deferred'` - Retries are queued after tests that have not yet run. They can run in parallel with other tests
+   *   and retries, up to the configured number of
+   *   [testConfig.workers](https://playwright.dev/docs/api/class-testconfig#test-config-workers).
    * - `'isolated'` - Retries are run at the end, after all other tests have finished, one by one in a single worker.
    *   This minimizes the interference between retried tests and the rest of the suite, at the expense of the total
    *   run time.
    *
-   * Learn more about [test retries](https://playwright.dev/docs/test-retries#retries).
+   * Learn more about [test retries](https://playwright.dev/docs/test-retries#retry-strategy).
    *
    * **Usage**
    *
@@ -1722,7 +1842,7 @@ interface TestConfig<TestArgs = {}, WorkerArgs = {}> {
    * ```
    *
    */
-  retryStrategy?: "immediate"|"isolated";
+  retryStrategy?: "immediate"|"deferred"|"isolated";
 
   /**
    * Shard tests and execute only the selected shard. Specify in the one-based form like `{ total: 5, current: 2 }`.
@@ -2101,7 +2221,8 @@ export interface FullConfig<TestArgs = {}, WorkerArgs = {}> {
    */
   reporter: ReporterDescription[];
   /**
-   * See [testConfig.webServer](https://playwright.dev/docs/api/class-testconfig#test-config-web-server).
+   * See [testConfig.webServer](https://playwright.dev/docs/api/class-testconfig#test-config-web-server). This property
+   * is `null` in merged reports because server configuration is not serialized.
    */
   webServer: TestConfigWebServer | null;
   /**
@@ -2261,7 +2382,7 @@ export interface FullConfig<TestArgs = {}, WorkerArgs = {}> {
  *
  * test('basic test', async ({ page }, testInfo) => {
  *   expect(testInfo.title).toBe('basic test');
- *   await page.screenshot(testInfo.outputPath('screenshot.png'));
+ *   await page.screenshot({ path: testInfo.outputPath('screenshot.png') });
  * });
  * ```
  *
@@ -2897,6 +3018,8 @@ export interface TestType<TestArgs extends {}, WorkerArgs extends {}> {
    * });
    * ```
    *
+   * The built-in `-exclusive-` lock runs the test only when no other tests are running.
+   *
    * Learn more about [test locks](https://playwright.dev/docs/test-parallel#test-locks).
    * @param title Test title.
    * @param details Additional test details.
@@ -2993,6 +3116,8 @@ export interface TestType<TestArgs extends {}, WorkerArgs extends {}> {
    *   // that declare the 'user-settings' lock.
    * });
    * ```
+   *
+   * The built-in `-exclusive-` lock runs the test only when no other tests are running.
    *
    * Learn more about [test locks](https://playwright.dev/docs/test-parallel#test-locks).
    * @param title Test title.
@@ -7995,6 +8120,60 @@ export interface PlaywrightTestOptions {
    */
   locale: string | undefined;
   /**
+   * Whether locators in this context find only [visible](https://playwright.dev/docs/actionability#visible) elements. Defaults to `false`.
+   *
+   * When enabled, Playwright applies two rules:
+   * 1. The element that a locator finds must be visible. Actions, assertions and queries behave as if
+   *    [locator.visible()](https://playwright.dev/docs/api/class-locator#locator-visible) was called at the end of
+   *    the locator chain.
+   * 1. [locator.first()](https://playwright.dev/docs/api/class-locator#locator-first),
+   *    [locator.last()](https://playwright.dev/docs/api/class-locator#locator-last) and
+   *    [locator.nth(index)](https://playwright.dev/docs/api/class-locator#locator-nth) select among visible
+   *    elements. They behave as if
+   *    [locator.visible()](https://playwright.dev/docs/api/class-locator#locator-visible) was called immediately
+   *    before them.
+   *
+   * ```js
+   * // <div hidden>One</div> <div>Two</div> <div>Three</div>
+   * await expect(page.locator('div')).toHaveCount(2);
+   * await expect(page.locator('div').first()).toHaveText('Two');
+   * await expect(page.locator('div').last()).toHaveText('Three');
+   * ```
+   *
+   * An explicit visibility filter always has priority. Playwright does not add its own filter in a position that
+   * already has one. For example, `page.locator('div').filter({ visible: false }).first()` finds the first hidden
+   * element.
+   *
+   * All other parts of the locator chain are not filtered. In `page.locator('section').getByRole('button')`, the button
+   * must be visible, but the section can be hidden by the [visibility](https://playwright.dev/docs/actionability#visible) rules, for example
+   * because it has zero size. The same applies to the inner locators of
+   * [locator.filter([options])](https://playwright.dev/docs/api/class-locator#locator-filter),
+   *
+   * [locator.and(locator)](https://playwright.dev/docs/api/class-locator#locator-and) and
+   * [locator.or(locator)](https://playwright.dev/docs/api/class-locator#locator-or): only the second rule applies to
+   * them.
+   *
+   * This option does not change the accessibility rules of
+   * [page.getByRole(role[, options])](https://playwright.dev/docs/api/class-page#page-get-by-role) or the behavior of
+   * selector-based methods such as
+   * [page.$(selector[, options])](https://playwright.dev/docs/api/class-page#page-query-selector).
+   *
+   * **Usage**
+   *
+   * ```js
+   * // playwright.config.ts
+   * import { defineConfig } from '@playwright/test';
+   *
+   * export default defineConfig({
+   *   use: {
+   *     locateOnlyVisible: true,
+   *   },
+   * });
+   * ```
+   *
+   */
+  locateOnlyVisible: boolean;
+  /**
    * Whether to emulate network being offline. Defaults to `false`. Learn more about
    * [network emulation](https://playwright.dev/docs/emulation#offline).
    *
@@ -8172,10 +8351,15 @@ export interface PlaywrightTestOptions {
   userAgent: string | undefined;
   /**
    * Emulates consistent viewport for each page. Defaults to an 1280x720 viewport. Use `null` to disable the consistent
-   * viewport emulation. Learn more about [viewport emulation](https://playwright.dev/docs/emulation#viewport).
+   * viewport emulation. Learn more about [viewport emulation](https://playwright.dev/docs/emulation#viewport). Use `"maximized"` to disable
+   * viewport emulation and maximize native browser windows.  This is only supported in headed mode and does not enter
+   * fullscreen mode or trigger the web Fullscreen API.
    *
-   * **NOTE** The `null` value opts out from the default presets, makes viewport depend on the host window size defined
-   * by the operating system. It makes the execution of the tests non-deterministic.
+   * On Linux with X11, native window maximization requires a window manager.  Xvfb alone does not provide one.  Use a
+   * fixed viewport if you need consistent page dimensions without a window manager.
+   *
+   * **NOTE** The `null` and `"maximized"` values opt out from the default presets and make viewport depend on the host
+   * window size defined by the operating system. It makes the execution of the tests non-deterministic.
    *
    * **Usage**
    *
@@ -8191,7 +8375,7 @@ export interface PlaywrightTestOptions {
    * ```
    *
    */
-  viewport: ViewportSize | null;
+  viewport: ViewportSize | 'maximized' | null;
   /**
    * When using [page.goto(url[, options])](https://playwright.dev/docs/api/class-page#page-goto),
    * [page.route(url, handler[, options])](https://playwright.dev/docs/api/class-page#page-route),
@@ -8480,6 +8664,26 @@ export interface PlaywrightTestArgs {
   page: Page;
   /**
    * Isolated [APIRequestContext](https://playwright.dev/docs/api/class-apirequestcontext) instance for each test.
+   *
+   * The instance respects configuration options such as
+   * [testOptions.storageState](https://playwright.dev/docs/api/class-testoptions#test-options-storage-state),
+   * [testOptions.extraHTTPHeaders](https://playwright.dev/docs/api/class-testoptions#test-options-extra-http-headers)
+   * and [testOptions.baseURL](https://playwright.dev/docs/api/class-testoptions#test-options-base-url), like the
+   * [fixtures.context](https://playwright.dev/docs/api/class-fixtures#fixtures-context) fixture. Cookies from the
+   * configured `storageState` are sent with matching requests, which can authenticate those requests.
+   *
+   * To start the `request` fixture without stored cookies, override `storageState`:
+   *
+   * ```js
+   * test.use({ storageState: { cookies: [], origins: [] } });
+   * ```
+   *
+   * Alternatively, create a separate [APIRequestContext](https://playwright.dev/docs/api/class-apirequestcontext) with
+   * `playwright.request.newContext({ storageState: undefined })` to ignore the configured storage state. These
+   * overrides do not clear authentication headers or HTTP credentials; override
+   * [testOptions.extraHTTPHeaders](https://playwright.dev/docs/api/class-testoptions#test-options-extra-http-headers)
+   * or [testOptions.httpCredentials](https://playwright.dev/docs/api/class-testoptions#test-options-http-credentials)
+   * separately if configured.
    *
    * **Usage**
    *

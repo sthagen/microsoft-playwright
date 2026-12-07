@@ -23,6 +23,7 @@ import colors from 'colors/safe';
 import mime from 'mime';
 import open from 'open';
 import * as yazl from 'yazl';
+import { codeFrame } from '@isomorphic/codeFrame';
 import { MultiMap } from '@isomorphic/multimap';
 import { calculateSha1 } from '@utils/crypto';
 import { copyFileAndMakeWritable, removeFolders, sanitizeForFilePath, toPosixPath } from '@utils/fileUtils';
@@ -37,7 +38,6 @@ import { extractZip } from '@utils/third_party/extractZip';
 declare const __PW_HMR__: boolean;
 
 import { createTestFilter, filterTests, formatError, formatResultFailure, internalScreen } from './base';
-import * as babel from '../transform/babelBundle';
 import { resolveReporterOutputPath, stripAnsiEscapes } from '../util';
 
 import type { ReportConfigureParams, ReportEndParams, ReporterV2 } from './reporterV2';
@@ -165,7 +165,7 @@ class HtmlReporter implements ReporterV2 {
       noSnippets,
       noCopyPrompt,
       mergeFiles,
-    }, createTestFilter(this._options));
+    }, createTestFilter(this._options, 'HTML'));
     this._buildResult = await builder.build(this.config.metadata, projectSuites, result, this._topLevelErrors, this._machines);
   }
 
@@ -295,7 +295,7 @@ export async function showHTMLReport(reportFolder: string | undefined, host: str
 // the generated index.html; we extract it and splice it into Vite's
 // transformed HTML so the client still finds it at runtime.
 async function serveHtmlReportWithHMR(folder: string): Promise<HttpServer> {
-  const server = new HttpServer(folder);
+  const server = new HttpServer({ staticRoot: folder, useRandomPathPrefix: false });
   const reporterRoot = path.resolve(__dirname, '..', '..', '..', 'html-reporter');
   const devServer = await server.createViteDevServer({ root: reporterRoot });
   const generatedIndex = await fs.promises.readFile(path.join(folder, 'index.html'), 'utf-8');
@@ -566,7 +566,7 @@ class HtmlBuilder {
       if (a.name === 'trace')
         this._hasTraces = true;
 
-      if ((a.name === 'stdout' || a.name === 'stderr') && a.contentType === 'text/plain') {
+      if ((a.name === 'stdout' || a.name === 'stderr') && a.contentType === 'text/plain' && typeof a.body === 'string') {
         if (lastAttachment &&
           lastAttachment.name === a.name &&
           lastAttachment.contentType === a.contentType) {
@@ -803,7 +803,7 @@ function createSnippets(stepsInFile: MultiMap<string, TestStep>) {
       continue;
     }
     const lines = source.split('\n').length;
-    const highlighted = babel.codeFrameColumns(source, { start: { line: lines, column: 1 } }, { highlightCode: true, linesAbove: lines, linesBelow: 0 });
+    const highlighted = codeFrame(source, { line: lines, column: 1 }, { colors: internalScreen.colors, linesAbove: lines, linesBelow: 0 });
     const highlightedLines = highlighted.split('\n');
     const lineWithArrow = highlightedLines[highlightedLines.length - 1];
     for (const step of stepsInFile.get(file)) {
@@ -830,16 +830,13 @@ function createErrorCodeframe(message: string, location: Location) {
     return;
   }
 
-  return babel.codeFrameColumns(
+  return codeFrame(
       source,
       {
-        start: {
-          line: location.line,
-          column: location.column,
-        },
+        line: location.line,
+        column: location.column,
       },
       {
-        highlightCode: false,
         linesAbove: 100,
         linesBelow: 100,
         message: stripAnsiEscapes(message).split('\n')[0] || undefined,

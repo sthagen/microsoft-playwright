@@ -329,7 +329,7 @@ test('should report toHaveScreenshot step with expectation name in title', async
           console.log('%% end [' + step.category + '] ' + step.title);
         }
       }
-      module.exports = Reporter;
+      export default Reporter;
     `,
     ...playwrightConfig({ reporter: './reporter' }),
     'a.spec.js': `
@@ -453,6 +453,26 @@ test('should support omitBackground option for locator', async ({ runInlineTest 
   expect.soft(png.data[1], 'image G must be 0').toBe(0);
   expect.soft(png.data[2], 'image B must be 0').toBe(0);
   expect.soft(png.data[3], 'image A must be 0').toBe(0);
+});
+
+test('should enforce strictness for locator screenshots', { annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright/issues/43745' } }, async ({ runInlineTest }) => {
+  const result = await runInlineTest({
+    ...playwrightConfig({}),
+    'a.spec.js': `
+      const { test, expect } = require('@playwright/test');
+      test('is a test', async ({ page }) => {
+        await page.setContent('<button>First</button><button>Second</button>');
+        const buttons = page.getByRole('button');
+        await expect(buttons).toHaveCount(2);
+        await expect(buttons.first()).toHaveScreenshot('button.png');
+        await expect(buttons.screenshot()).rejects.toThrow('strict mode violation');
+        await expect(expect(buttons).toHaveScreenshot('button.png')).rejects.toThrow('strict mode violation');
+      });
+    `
+  }, { 'update-snapshots': true });
+  expect(result.exitCode).toBe(0);
+  const regularResult = await runInlineTest({});
+  expect(regularResult.exitCode).toBe(0);
 });
 
 test('should fail to screenshot an element with infinite animation', async ({ runInlineTest }, testInfo) => {
@@ -908,7 +928,7 @@ test('should attach missing expectations to right step', async ({ runInlineTest 
             console.log(\`%%[\${step.category}] \${step.title}: \${step.attachments.map(a => a.name).join(", ")}\`);
         }
       }
-      module.exports = Reporter;
+      export default Reporter;
     `,
     ...playwrightConfig({
       reporter: [['dot'], ['./reporter']],
@@ -1807,6 +1827,29 @@ test.describe('update-snapshots', () => {
     const newBaseline = fs.readFileSync(test.info().outputPath('__screenshots__/a.spec.js/snapshot.png'));
     expect(comparePNGs(newBaseline, whiteImage)).toBe(null);
     expect(comparePNGs(newBaseline, EXPECTED_SNAPSHOT)).not.toBe(null);
+  });
+
+  test('should not update expectations with non-stable screenshot', {
+    annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright/issues/44128' },
+  }, async ({ runInlineTest }, testInfo) => {
+    const infiniteAnimationURL = pathToFileURL(path.join(__dirname, '../assets/rotate-z.html'));
+    const result = await runInlineTest({
+      ...playwrightConfig({
+        snapshotPathTemplate: '__screenshots__/{testFilePath}/{arg}{ext}',
+      }),
+      '__screenshots__/a.spec.js/snapshot.png': whiteImage,
+      'a.spec.js': `
+        const { test, expect } = require('@playwright/test');
+        test('is a test', async ({ page }) => {
+          await page.goto('${infiniteAnimationURL}');
+          await expect(page).toHaveScreenshot('snapshot.png', { animations: 'allow', timeout: 2000 });
+        });
+      `
+    }, { 'update-snapshots': 'changed' });
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain('Failed to take two consecutive stable screenshots.');
+    const newBaseline = fs.readFileSync(testInfo.outputPath('__screenshots__/a.spec.js/snapshot.png'));
+    expect(newBaseline.equals(whiteImage)).toBe(true);
   });
 
   test('should not rebase matching image', async ({ runInlineTest }) => {

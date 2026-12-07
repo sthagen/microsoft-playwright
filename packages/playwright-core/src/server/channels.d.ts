@@ -375,11 +375,11 @@ export type AndroidDeviceInputDragOptions = {
 };
 export type AndroidDeviceInputDragResult = void;
 export type AndroidDeviceLaunchBrowserParams = {
-  noDefaultViewport?: boolean,
   viewport?: {
     width: number,
     height: number,
   },
+  viewportMode?: 'none' | 'maximized' | 'fixed',
   screen?: {
     width: number,
     height: number,
@@ -435,6 +435,7 @@ export type AndroidDeviceLaunchBrowserParams = {
     },
   },
   strictSelectors?: boolean,
+  locateOnlyVisible?: boolean,
   serviceWorkers?: 'allow' | 'block',
   selectorEngines?: SelectorEngine[],
   testIdAttributeName?: string,
@@ -448,11 +449,11 @@ export type AndroidDeviceLaunchBrowserParams = {
   },
 };
 export type AndroidDeviceLaunchBrowserOptions = {
-  noDefaultViewport?: boolean,
   viewport?: {
     width: number,
     height: number,
   },
+  viewportMode?: 'none' | 'maximized' | 'fixed',
   screen?: {
     width: number,
     height: number,
@@ -508,6 +509,7 @@ export type AndroidDeviceLaunchBrowserOptions = {
     },
   },
   strictSelectors?: boolean,
+  locateOnlyVisible?: boolean,
   serviceWorkers?: 'allow' | 'block',
   selectorEngines?: SelectorEngine[],
   testIdAttributeName?: string,
@@ -878,11 +880,11 @@ export type BrowserDefaultUserAgentForTestResult = {
   userAgent: string,
 };
 export type BrowserNewContextParams = {
-  noDefaultViewport?: boolean,
   viewport?: {
     width: number,
     height: number,
   },
+  viewportMode?: 'none' | 'maximized' | 'fixed',
   screen?: {
     width: number,
     height: number,
@@ -938,6 +940,7 @@ export type BrowserNewContextParams = {
     },
   },
   strictSelectors?: boolean,
+  locateOnlyVisible?: boolean,
   serviceWorkers?: 'allow' | 'block',
   selectorEngines?: SelectorEngine[],
   testIdAttributeName?: string,
@@ -954,11 +957,11 @@ export type BrowserNewContextParams = {
   },
 };
 export type BrowserNewContextOptions = {
-  noDefaultViewport?: boolean,
   viewport?: {
     width: number,
     height: number,
   },
+  viewportMode?: 'none' | 'maximized' | 'fixed',
   screen?: {
     width: number,
     height: number,
@@ -1014,6 +1017,7 @@ export type BrowserNewContextOptions = {
     },
   },
   strictSelectors?: boolean,
+  locateOnlyVisible?: boolean,
   serviceWorkers?: 'allow' | 'block',
   selectorEngines?: SelectorEngine[],
   testIdAttributeName?: string,
@@ -1033,11 +1037,11 @@ export type BrowserNewContextResult = {
   context: BrowserContextChannel,
 };
 export type BrowserNewContextForReuseParams = {
-  noDefaultViewport?: boolean,
   viewport?: {
     width: number,
     height: number,
   },
+  viewportMode?: 'none' | 'maximized' | 'fixed',
   screen?: {
     width: number,
     height: number,
@@ -1093,6 +1097,7 @@ export type BrowserNewContextForReuseParams = {
     },
   },
   strictSelectors?: boolean,
+  locateOnlyVisible?: boolean,
   serviceWorkers?: 'allow' | 'block',
   selectorEngines?: SelectorEngine[],
   testIdAttributeName?: string,
@@ -1109,11 +1114,11 @@ export type BrowserNewContextForReuseParams = {
   },
 };
 export type BrowserNewContextForReuseOptions = {
-  noDefaultViewport?: boolean,
   viewport?: {
     width: number,
     height: number,
   },
+  viewportMode?: 'none' | 'maximized' | 'fixed',
   screen?: {
     width: number,
     height: number,
@@ -1169,6 +1174,7 @@ export type BrowserNewContextForReuseOptions = {
     },
   },
   strictSelectors?: boolean,
+  locateOnlyVisible?: boolean,
   serviceWorkers?: 'allow' | 'block',
   selectorEngines?: SelectorEngine[],
   testIdAttributeName?: string,
@@ -1227,11 +1233,11 @@ export type BrowserContextInitializer = {
   requestContext: APIRequestContextChannel,
   tracing: TracingChannel,
   options: {
-    noDefaultViewport?: boolean,
     viewport?: {
       width: number,
       height: number,
     },
+    viewportMode?: 'none' | 'maximized' | 'fixed',
     screen?: {
       width: number,
       height: number,
@@ -1287,6 +1293,7 @@ export type BrowserContextInitializer = {
       },
     },
     strictSelectors?: boolean,
+    locateOnlyVisible?: boolean,
     serviceWorkers?: 'allow' | 'block',
     selectorEngines?: SelectorEngine[],
     testIdAttributeName?: string,
@@ -1496,8 +1503,12 @@ export type BrowserContextGrantPermissionsOptions = {
   origin?: string,
 };
 export type BrowserContextGrantPermissionsResult = void;
-export type BrowserContextNewPageParams = {};
-export type BrowserContextNewPageOptions = {};
+export type BrowserContextNewPageParams = {
+  background?: boolean,
+};
+export type BrowserContextNewPageOptions = {
+  background?: boolean,
+};
 export type BrowserContextNewPageResult = {
   page: PageChannel,
 };
@@ -1808,7 +1819,6 @@ export interface BrowserTypeChannel extends BrowserTypeEventTarget, Channel {
   launch(params: BrowserTypeLaunchParams, progress: Progress): Promise<BrowserTypeLaunchResult>;
   launchPersistentContext(params: BrowserTypeLaunchPersistentContextParams, progress: Progress): Promise<BrowserTypeLaunchPersistentContextResult>;
   connectOverCDP(params: BrowserTypeConnectOverCDPParams, progress: Progress): Promise<BrowserTypeConnectOverCDPResult>;
-  connectToWorker(params: BrowserTypeConnectToWorkerParams, progress: Progress): Promise<BrowserTypeConnectToWorkerResult>;
 }
 export type BrowserTypeLaunchParams = {
   channel?: string,
@@ -1886,11 +1896,11 @@ export type BrowserTypeLaunchPersistentContextParams = {
   chromiumSandbox?: boolean,
   firefoxUserPrefs?: any,
   cdpPort?: number,
-  noDefaultViewport?: boolean,
   viewport?: {
     width: number,
     height: number,
   },
+  viewportMode?: 'none' | 'maximized' | 'fixed',
   screen?: {
     width: number,
     height: number,
@@ -1946,6 +1956,7 @@ export type BrowserTypeLaunchPersistentContextParams = {
     },
   },
   strictSelectors?: boolean,
+  locateOnlyVisible?: boolean,
   serviceWorkers?: 'allow' | 'block',
   selectorEngines?: SelectorEngine[],
   testIdAttributeName?: string,
@@ -1975,11 +1986,11 @@ export type BrowserTypeLaunchPersistentContextOptions = {
   chromiumSandbox?: boolean,
   firefoxUserPrefs?: any,
   cdpPort?: number,
-  noDefaultViewport?: boolean,
   viewport?: {
     width: number,
     height: number,
   },
+  viewportMode?: 'none' | 'maximized' | 'fixed',
   screen?: {
     width: number,
     height: number,
@@ -2035,6 +2046,7 @@ export type BrowserTypeLaunchPersistentContextOptions = {
     },
   },
   strictSelectors?: boolean,
+  locateOnlyVisible?: boolean,
   serviceWorkers?: 'allow' | 'block',
   selectorEngines?: SelectorEngine[],
   testIdAttributeName?: string,
@@ -2051,8 +2063,11 @@ export type BrowserTypeConnectOverCDPParams = {
   isLocal?: boolean,
   noDefaults?: boolean,
   isWebView?: boolean,
+  maxPageAttachTime?: number,
   artifactsDir?: string,
   transport?: Binary,
+  selectorEngines?: SelectorEngine[],
+  testIdAttributeName?: string,
 };
 export type BrowserTypeConnectOverCDPOptions = {
   endpointURL?: string,
@@ -2061,21 +2076,15 @@ export type BrowserTypeConnectOverCDPOptions = {
   isLocal?: boolean,
   noDefaults?: boolean,
   isWebView?: boolean,
+  maxPageAttachTime?: number,
   artifactsDir?: string,
   transport?: Binary,
+  selectorEngines?: SelectorEngine[],
+  testIdAttributeName?: string,
 };
 export type BrowserTypeConnectOverCDPResult = {
   browser: BrowserChannel,
   defaultContext?: BrowserContextChannel,
-};
-export type BrowserTypeConnectToWorkerParams = {
-  endpoint: string,
-};
-export type BrowserTypeConnectToWorkerOptions = {
-
-};
-export type BrowserTypeConnectToWorkerResult = {
-  worker: WorkerChannel,
 };
 
 export interface BrowserTypeEvents {
@@ -2143,6 +2152,7 @@ export type ElectronLaunchParams = {
     },
   },
   strictSelectors?: boolean,
+  locateOnlyVisible?: boolean,
   timezoneId?: string,
   tracesDir?: string,
   artifactsDir?: string,
@@ -2188,6 +2198,7 @@ export type ElectronLaunchOptions = {
     },
   },
   strictSelectors?: boolean,
+  locateOnlyVisible?: boolean,
   timezoneId?: string,
   tracesDir?: string,
   artifactsDir?: string,
@@ -4636,6 +4647,7 @@ export type PageScreencastStartParams = {
   fps?: number,
   sendFrames?: boolean,
   record?: boolean,
+  format?: 'webm' | 'mp4',
 };
 export type PageScreencastStartOptions = {
   size?: {
@@ -4646,6 +4658,7 @@ export type PageScreencastStartOptions = {
   fps?: number,
   sendFrames?: boolean,
   record?: boolean,
+  format?: 'webm' | 'mp4',
 };
 export type PageScreencastStartResult = {
   artifact?: ArtifactChannel,
@@ -4746,9 +4759,10 @@ export interface RootChannel extends RootEventTarget, Channel {
 }
 export type RootInitializeParams = {
   sdkLanguage: SDKLanguage,
+  supportsLoneSurrogates?: boolean,
 };
 export type RootInitializeOptions = {
-
+  supportsLoneSurrogates?: boolean,
 };
 export type RootInitializeResult = {
   playwright: PlaywrightChannel,
@@ -5309,7 +5323,6 @@ export interface WorkerEventTarget {
 }
 export interface WorkerChannel extends WorkerEventTarget, Channel {
   _type_Worker: boolean;
-  disconnect(params: WorkerDisconnectParams, progress: Progress): Promise<WorkerDisconnectResult>;
   evaluateExpression(params: WorkerEvaluateExpressionParams, progress: Progress): Promise<WorkerEvaluateExpressionResult>;
   evaluateExpressionHandle(params: WorkerEvaluateExpressionHandleParams, progress: Progress): Promise<WorkerEvaluateExpressionHandleResult>;
   updateSubscription(params: WorkerUpdateSubscriptionParams, progress: Progress): Promise<WorkerUpdateSubscriptionResult>;
@@ -5326,13 +5339,6 @@ export type WorkerConsoleEvent = {
   timestamp: number,
 };
 export type WorkerCloseEvent = {};
-export type WorkerDisconnectParams = {
-  reason?: string,
-};
-export type WorkerDisconnectOptions = {
-  reason?: string,
-};
-export type WorkerDisconnectResult = void;
 export type WorkerEvaluateExpressionParams = {
   expression: string,
   isFunction?: boolean,

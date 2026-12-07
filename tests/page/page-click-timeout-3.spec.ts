@@ -17,7 +17,7 @@
 
 import { test as it, expect } from './pageTest';
 
-it('should fail when element jumps during hit testing', async ({ page, mode }) => {
+it('CL-116 should fail when element jumps during hit testing', async ({ page, mode }) => {
   it.skip(mode !== 'default');
 
   await page.setContent('<button>Click me</button>');
@@ -31,12 +31,12 @@ it('should fail when element jumps during hit testing', async ({ page, mode }) =
   const error = await promise;
   expect(clicked).toBe(false);
   expect(await page.evaluate('window.clicked')).toBe(undefined);
-  expect(error.message).toContain('elementHandle.click: Timeout 5000ms exceeded.');
+  expect(error.message).toContain('Timeout 5000ms exceeded.');
   expect(error.message).toContain('<body>…</body> intercepts pointer events');
   expect(error.message).toContain('retrying click action');
 });
 
-it('should timeout waiting for hit target', async ({ page, server }) => {
+it('CL-117 should timeout waiting for hit target', async ({ page, server }) => {
   await page.goto(server.PREFIX + '/input/button.html');
   const button = await page.$('button');
   await page.evaluate(() => {
@@ -51,13 +51,13 @@ it('should timeout waiting for hit target', async ({ page, server }) => {
     document.body.appendChild(blocker);
   });
   const error = await button.click({ timeout: 5000 }).catch(e => e);
-  expect(error.message).toContain('elementHandle.click: Timeout 5000ms exceeded.');
+  expect(error.message).toContain('Timeout 5000ms exceeded.');
   expect(error.message).toContain('<div id="blocker"></div> intercepts pointer events');
   expect(error.message).toContain('retrying click action');
   expect(error.message).toContain('waiting 500ms');
 });
 
-it('should still click when force but hit target is obscured', async ({ page, server }) => {
+it('CL-118 should still click when force but hit target is obscured', async ({ page, server }) => {
   await page.goto(server.PREFIX + '/input/button.html');
   const button = await page.$('button');
   await page.evaluate(() => {
@@ -74,7 +74,7 @@ it('should still click when force but hit target is obscured', async ({ page, se
   await button.click({ force: true });
 });
 
-it('should report wrong hit target subtree', async ({ page, server }) => {
+it('CL-119 should report wrong hit target subtree', async ({ page, server }) => {
   await page.goto(server.PREFIX + '/input/button.html');
   const button = await page.$('button');
   await page.evaluate(() => {
@@ -99,7 +99,7 @@ it('should report wrong hit target subtree', async ({ page, server }) => {
     blocker.appendChild(inner);
   });
   const error = await button.click({ timeout: 5000 }).catch(e => e);
-  expect(error.message).toContain('elementHandle.click: Timeout 5000ms exceeded.');
+  expect(error.message).toContain('Timeout 5000ms exceeded.');
   expect(error.message).toContain('<div id="inner"></div> from <div id="blocker">…</div> subtree intercepts pointer events');
   expect(error.message).toContain('retrying click action');
 });

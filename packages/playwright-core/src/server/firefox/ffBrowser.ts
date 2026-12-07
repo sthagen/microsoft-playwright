@@ -182,6 +182,8 @@ export class FFBrowserContext extends BrowserContext {
         downloadOptions: {
           behavior: this._options.acceptDownloads === 'accept' ? 'saveToDisk' : 'cancel',
           downloadsDir: this._browser.options.downloadsPath,
+          // TODO(time:12/2026): remove.
+          legacyInterceptor: !!process.env.PLAYWRIGHT_FIREFOX_LEGACY_DOWNLOADS,
         },
       }));
     }
@@ -196,6 +198,10 @@ export class FFBrowserContext extends BrowserContext {
       promises.push(this._browser.session.send('Browser.setIgnoreHTTPSErrors', { browserContextId, ignoreHTTPSErrors: true }));
     if (this._options.javaScriptEnabled === false)
       promises.push(this._browser.session.send('Browser.setJavaScriptDisabled', { browserContextId, javaScriptDisabled: true }));
+    // TODO(time:12/2026): remove.
+    // https://github.com/microsoft/playwright/issues/43544
+    if (process.env.PLAYWRIGHT_FIREFOX_UTILITY_PRINCIPAL)
+      promises.push(this._browser.session.send('Browser.setIsolatedWorldExtendedPrincipal', { browserContextId, extendedPrincipal: true }));
     if (this._options.locale)
       promises.push(this._browser.session.send('Browser.setLocaleOverride', { browserContextId, locale: this._options.locale }));
     if (this._options.timezoneId)
@@ -228,9 +234,10 @@ export class FFBrowserContext extends BrowserContext {
     return this._ffPages().map(ffPage => ffPage._page);
   }
 
-  override async doCreateNewPage(): Promise<Page> {
+  override async doCreateNewPage(options: { background?: boolean }): Promise<Page> {
     const { targetId } = await this._browser.session.send('Browser.newPage', {
-      browserContextId: this._browserContextId
+      browserContextId: this._browserContextId,
+      background: options.background,
     }).catch(e =>  {
       if (e.message.includes('Failed to override timezone'))
         throw new Error(`Invalid timezone ID: ${this._options.timezoneId}`);
@@ -348,14 +355,17 @@ export class FFBrowserContext extends BrowserContext {
   }
 
   override async doUpdateDefaultViewport() {
-    if (!this._options.viewport)
-      return;
-    const viewport = {
-      viewportSize: { width: this._options.viewport.width, height: this._options.viewport.height },
-      screenSize: this._options.screen,
-      deviceScaleFactor: this._options.deviceScaleFactor || 1,
-      isMobile: !!this._options.isMobile,
-    };
+    let viewport: Protocol.Browser.setDefaultViewportParameters['viewport'] = null;
+    if (this._options.viewportMode === 'maximized') {
+      viewport = 'maximized';
+    } else if (this._options.viewport) {
+      viewport = {
+        viewportSize: { width: this._options.viewport.width, height: this._options.viewport.height },
+        screenSize: this._options.screen,
+        deviceScaleFactor: this._options.deviceScaleFactor || 1,
+        isMobile: !!this._options.isMobile,
+      };
+    }
     await this._browser.session.send('Browser.setDefaultViewport', { browserContextId: this._browserContextId, viewport });
   }
 
@@ -387,7 +397,7 @@ export class FFBrowserContext extends BrowserContext {
   }
 
   override async doExposePlaywrightBinding() {
-    this._browser.session.send('Browser.addBinding', { browserContextId: this._browserContextId, name: PageBinding.kBindingName, script: '' });
+    await this._browser.session.send('Browser.addBinding', { browserContextId: this._browserContextId, name: PageBinding.kBindingName, script: '' });
   }
 
   override async clearCache(): Promise<void> {

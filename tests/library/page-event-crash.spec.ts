@@ -15,10 +15,10 @@
  * limitations under the License.
  */
 
-import { utils } from '../../packages/playwright-core/lib/coreBundle';
 import { contextTest as testBase, expect } from '../config/browserTest';
+import { crashTestFixtures } from '../config/commonFixtures';
 
-const test = testBase.extend<{ crash: () => void }, { dummy: string }>({
+const test = testBase.extend(crashTestFixtures).extend<{ crash: () => void }, { dummy: string }>({
   crash: async ({ page, toImpl, browserName }, run) => {
     await run(() => {
       if (browserName === 'chromium')
@@ -35,19 +35,20 @@ const test = testBase.extend<{ crash: () => void }, { dummy: string }>({
 
 test.beforeEach(({ platform, browserName, channel }) => {
   test.slow(platform === 'linux' && (browserName === 'webkit'), 'WebKit/Linux tests are consistently slower on some Linux environments. Most likely WebContent process is not getting terminated properly and is causing the slowdown.');
+  test.skip(!!process.env.CI && platform === 'linux' && browserName === 'webkit', 'crash event takes about a minute to arrive and often exceeds the test timeout');
   test.skip(channel === 'webkit-wsl', 'WebKit on WSL is even slower than above ^^ - skipping for now');
-  test.skip(browserName === 'chromium' && utils.hostPlatform.startsWith('ubuntu24.04'), 'never dispatches the crash event');
-  test.skip(browserName === 'webkit' && utils.hostPlatform.startsWith('debian13'), 'never dispatches the crash event');
 });
 
-test('should emit crash event when page crashes', async ({ page, crash }) => {
+test('ER-014 should emit crash event when page crashes', {
+  annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright/issues/44094' },
+}, async ({ page, crash }) => {
   await page.setContent(`<div>This page should crash</div>`);
   crash();
   const crashedPage = await new Promise(f => page.on('crash', f));
   expect(crashedPage).toBe(page);
 });
 
-test('should throw on any action after page crashes', async ({ page, crash, server, browserName }) => {
+test('ER-015 should throw on any action after page crashes', async ({ page, crash, server, browserName }) => {
   await page.setContent(`<div>This page should crash</div>`);
   crash();
   await page.waitForEvent('crash');
@@ -64,7 +65,7 @@ test('should throw on any action after page crashes', async ({ page, crash, serv
   expectCrashError(await page.reload().then(() => null, e => e));
 });
 
-test('expect should not hang when page crashed', {
+test('ER-016 expect should not hang when page crashed', {
   annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright/issues/31907' },
 }, async ({ page, crash }) => {
   const expectPromise = expect(page.getByText('child')).toBeVisible();
@@ -72,7 +73,7 @@ test('expect should not hang when page crashed', {
   await expect(expectPromise).rejects.toThrowError();
 });
 
-test('should cancel waitForEvent when page crashes', async ({ page, crash }) => {
+test('ER-017 should cancel waitForEvent when page crashes', async ({ page, crash }) => {
   await page.setContent(`<div>This page should crash</div>`);
   const promise = page.waitForEvent('response').catch(e => e);
   crash();
@@ -80,17 +81,17 @@ test('should cancel waitForEvent when page crashes', async ({ page, crash }) => 
   expect(error.message).toContain('Page crashed');
 });
 
-test('should cancel navigation when page crashes', async ({ server, page, crash }) => {
+test('ER-018 should cancel navigation when page crashes', async ({ server, page, crash }) => {
   await page.setContent(`<div>This page should crash</div>`);
   server.setRoute('/one-style.css', () => {});
   const promise = page.goto(server.PREFIX + '/one-style.html').catch(e => e);
   await page.waitForNavigation({ waitUntil: 'domcontentloaded' });
   crash();
   const error = await promise;
-  expect(error.message).toContain('page.goto: Page crashed');
+  expect(error.message).toContain('Page crashed');
 });
 
-test('should be able to close context when page crashes', async ({ isAndroid, page, crash }) => {
+test('ER-019 should be able to close context when page crashes', async ({ isAndroid, page, crash }) => {
   test.skip(isAndroid);
 
   await page.setContent(`<div>This page should crash</div>`);
@@ -99,7 +100,7 @@ test('should be able to close context when page crashes', async ({ isAndroid, pa
   await page.context().close();
 });
 
-test('should be able to close page after crash', {
+test('ER-020 should be able to close page after crash', {
   annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright/issues/42956' },
 }, async ({ page, crash }) => {
   await page.setContent(`<div>This page should crash</div>`);
@@ -114,7 +115,7 @@ test('should be able to close page after crash', {
   expect(page.context().pages()).toEqual([]);
 });
 
-test('should reject in-flight worker.evaluate when page crashes', {
+test('ER-021 should reject in-flight worker.evaluate when page crashes', {
   annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright/issues/43204' },
 }, async ({ page, crash, server }) => {
   await page.goto(server.EMPTY_PAGE);

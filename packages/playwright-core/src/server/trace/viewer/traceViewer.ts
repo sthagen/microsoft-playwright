@@ -19,11 +19,11 @@ import path from 'path';
 import url from 'url';
 
 import open from 'open';
-import { HttpServer } from '@utils/httpServer';
+import { HttpServer, isFrameNavigation } from '@utils/httpServer';
 import { gracefullyProcessExitDoNotHang } from '@utils/processLauncher';
 import { isUnderTest } from '@utils/debug';
 import { isCodingAgent } from '@utils/env';
-import { isPathInside } from '@utils/fileUtils';
+import { isRealPathInside } from '@utils/fileUtils';
 import { libPath } from '../../../package';
 import { syncLocalStorageWithSettings } from '../../launchApp';
 import { launchApp } from '../../launchApp';
@@ -88,12 +88,21 @@ function validateTraceUrlOrPath(traceFileOrUrl: string | undefined): string | un
 }
 
 export async function startTraceViewerServer(options: TraceViewerServerOptions & { allowedFileRoots: () => string[] }): Promise<HttpServer> {
-  const server = new HttpServer(libPath('vite', 'traceViewer'));
-  const isAllowed = (filePath: string) => options.allowedFileRoots().some(root => isPathInside(path.resolve(root), filePath));
+  const server = new HttpServer({ staticRoot: libPath('vite', 'traceViewer'), useRandomPathPrefix: true });
+  const isAllowed = (filePath: string) => options.allowedFileRoots().some(root => isRealPathInside(root, filePath));
 
   const serveTraceDataRoute = (request: http.IncomingMessage, response: http.ServerResponse, relativePath: string): boolean => {
     if (!relativePath.startsWith('/file'))
       return false;
+    // These files can have content from the pages under test. Do not run them as pages in the trace viewer origin.
+    response.setHeader('Content-Security-Policy', 'sandbox');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    // The trace viewer never shows these files in a frame. Only a snapshot that navigates itself does.
+    if (isFrameNavigation(request)) {
+      response.statusCode = 403;
+      response.end();
+      return true;
+    }
     const url = new URL('http://localhost' + request.url!);
     try {
       const filePath = path.resolve(url.searchParams.get('path')!);
@@ -161,14 +170,15 @@ export async function startTraceViewerServer(options: TraceViewerServerOptions &
   return server;
 }
 
-export async function installRootRedirect(server: HttpServer, traceUrl: string | undefined, options: TraceViewerRedirectOptions) {
+export function traceViewerPath(traceUrl: string | undefined, options: TraceViewerRedirectOptions): string {
   const params = new URLSearchParams();
+  // The viewer of a local server shows the traces that its user opens.
+  // It does not take a trace from another page.
+  params.set('localServer', '');
   if (path.sep !== path.posix.sep)
     params.set('pathSeparator', path.sep);
   if (traceUrl)
     params.append('trace', traceUrl);
-  if (server.wsGuid())
-    params.append('ws', server.wsGuid()!);
   if (options?.isServer)
     params.append('isServer', '');
   if (isUnderTest())
@@ -184,21 +194,14 @@ export async function installRootRedirect(server: HttpServer, traceUrl: string |
   for (const reporter of options.reporter || [])
     params.append('reporter', reporter);
 
-  const urlPath  = `./trace/${options.webApp || 'index.html'}?${params.toString()}`;
-  server.routePath('/', (_, response) => {
-    response.statusCode = 302;
-    response.setHeader('Location', urlPath);
-    response.end();
-    return true;
-  });
+  return `/trace/${options.webApp || 'index.html'}?${params.toString()}`;
 }
 
 export async function runTraceViewerApp(traceUrl: string | undefined, browserName: string, options: TraceViewerServerOptions & { headless?: boolean }) {
   traceUrl = validateTraceUrlOrPath(traceUrl);
   const allowedFileRoots = traceFileRoots(traceUrl);
   const server = await startTraceViewerServer({ ...options, allowedFileRoots: () => allowedFileRoots });
-  await installRootRedirect(server, traceUrl, options);
-  const page = await openTraceViewerApp(server.urlPrefix('precise'), browserName, options);
+  const page = await openTraceViewerApp(server.urlPrefix('precise') + traceViewerPath(traceUrl, options), browserName, options);
   page.on('close', () => gracefullyProcessExitDoNotHang(0));
   return page;
 }
@@ -207,8 +210,8 @@ export async function runTraceInBrowser(traceUrl: string | undefined, options: T
   traceUrl = validateTraceUrlOrPath(traceUrl);
   const allowedFileRoots = traceFileRoots(traceUrl);
   const server = await startTraceViewerServer({ ...options, allowedFileRoots: () => allowedFileRoots });
-  await installRootRedirect(server, traceUrl, options);
-  await openTraceInBrowser(server.urlPrefix('human-readable'));
+  server.installRootRedirect(traceViewerPath(traceUrl, options));
+  await openTraceInBrowser(server.rootUrl('human-readable'));
 }
 
 function traceFileRoots(traceUrl: string | undefined): string[] {

@@ -29,7 +29,7 @@ import { FrameDispatcher } from './frameDispatcher';
 import { APIRequestContextDispatcher, RequestDispatcher, ResponseDispatcher, RouteDispatcher, parseClearCookiesParams } from './networkDispatchers';
 import { BindingCallDispatcher, PageDispatcher, WorkerDispatcher } from './pageDispatcher';
 import { CRBrowser, CRBrowserContext } from '../chromium/crBrowser';
-import { serializeError } from '../errors';
+import { serializeError, TargetClosedError } from '../errors';
 import { DisposableDispatcher } from './disposableDispatcher';
 import { TracingDispatcher } from './tracingDispatcher';
 import { WebSocketRouteDispatcher } from './webSocketRouteDispatcher';
@@ -43,7 +43,7 @@ import type { ConsoleMessage } from '../console';
 import type { Dialog } from '../dialog';
 import type { Request, Response, RouteHandler } from '../network';
 import type { InitScript, Page, PageError } from '../page';
-import type { Disposable } from '../disposable';
+import type { Disposable, DisposableObject } from '../disposable';
 import type { DispatcherScope } from './dispatcher';
 import type * as channels from '../channels';
 import type { Progress } from '../progress';
@@ -256,12 +256,11 @@ export class BrowserContextDispatcher extends Dispatcher<BrowserContext, channel
       this._dispatchEvent('bindingCall', { binding });
       return binding.promise();
     }, undefined, params.noGlobal);
-    this._disposables.push(binding);
-    return { disposable: new DisposableDispatcher(this, binding) };
+    return { disposable: this._registerDisposable(binding) };
   }
 
   async newPage(params: channels.BrowserContextNewPageParams, progress: Progress): Promise<channels.BrowserContextNewPageResult> {
-    return { page: PageDispatcher.from(this, await this._context.newPage(progress)) };
+    return { page: PageDispatcher.from(this, await this._context.newPage(progress, { background: params.background })) };
   }
 
   async cookies(params: channels.BrowserContextCookiesParams, progress: Progress): Promise<channels.BrowserContextCookiesResult> {
@@ -308,20 +307,29 @@ export class BrowserContextDispatcher extends Dispatcher<BrowserContext, channel
 
   async addInitScript(params: channels.BrowserContextAddInitScriptParams, progress: Progress): Promise<channels.BrowserContextAddInitScriptResult> {
     const initScript = await this._context.addInitScript(progress, params.source);
-    this._disposables.push(initScript);
-    return { disposable: new DisposableDispatcher(this, initScript) };
+    return { disposable: this._registerDisposable(initScript) };
+  }
+
+  private _registerDisposable(disposable: DisposableObject): DisposableDispatcher {
+    // The context can close, or the client can disconnect, while the call is in progress.
+    // The client does not have this context anymore, so it cannot receive a new child object.
+    if (this._disposed) {
+      disposable.dispose().catch(() => {});
+      throw new TargetClosedError(this._context.closeReason());
+    }
+    this._disposables.push(disposable);
+    return new DisposableDispatcher(this, disposable);
   }
 
   async setNetworkInterceptionPatterns(params: channels.BrowserContextSetNetworkInterceptionPatternsParams, progress: Progress): Promise<void> {
     const hadMatchers = this._interceptionUrlMatchers.length > 0;
+    this._interceptionUrlMatchers = params.patterns.map(deserializeURLMatch);
     if (!params.patterns.length) {
       // Note: it is important to remove the interceptor when there are no patterns,
       // because that disables the slow-path interception in the browser itself.
       if (hadMatchers)
         await progress.race(this._context.removeRequestInterceptor(this._requestInterceptor));
-      this._interceptionUrlMatchers = [];
     } else {
-      this._interceptionUrlMatchers = params.patterns.map(deserializeURLMatch);
       if (!hadMatchers)
         await this._context.addRequestInterceptor(progress, this._requestInterceptor);
     }

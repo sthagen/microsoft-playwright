@@ -94,8 +94,8 @@ export async function deserializeConfig(data: SerializedConfig): Promise<FullCon
 
 async function loadUserConfig(location: ConfigLocation): Promise<Config> {
   let object = location.resolvedConfigFile ? await requireOrImport(location.resolvedConfigFile) : {};
-  if (object && typeof object === 'object' && ('default' in object))
-    object = object['default'];
+  if (object && typeof object === 'object')
+    object = ('default' in object) ? object['default'] : { ...object };
   return object as Config;
 }
 
@@ -242,8 +242,8 @@ function validateConfig(file: string, config: Config) {
   }
 
   if ('retryStrategy' in config && config.retryStrategy !== undefined) {
-    if (typeof config.retryStrategy !== 'string' || !['immediate', 'isolated'].includes(config.retryStrategy))
-      throw errorWithFile(file, `config.retryStrategy must be one of "immediate" or "isolated"`);
+    if (typeof config.retryStrategy !== 'string' || !['immediate', 'deferred', 'isolated'].includes(config.retryStrategy))
+      throw errorWithFile(file, `config.retryStrategy must be one of "immediate", "deferred" or "isolated"`);
   }
 
   if ('tsconfig' in config && config.tsconfig !== undefined) {
@@ -274,8 +274,19 @@ function validateProject(file: string, project: Project, title: string) {
   }
 
   if ('retries' in project && project.retries !== undefined) {
-    if (typeof project.retries !== 'number' || project.retries < 0)
-      throw errorWithFile(file, `${title}.retries must be a non-negative number`);
+    if (Array.isArray(project.retries)) {
+      for (let index = 0; index < project.retries.length; index++) {
+        const entry = project.retries[index];
+        if (!entry || typeof entry !== 'object')
+          throw errorWithFile(file, `${title}.retries[${index}] must be an object`);
+        if (typeof entry.count !== 'number' || entry.count < 0)
+          throw errorWithFile(file, `${title}.retries[${index}].count must be a non-negative number`);
+        if (entry.condition !== undefined && !isRegExp(entry.condition))
+          throw errorWithFile(file, `${title}.retries[${index}].condition must be a RegExp`);
+      }
+    } else if (typeof project.retries !== 'number' || project.retries < 0) {
+      throw errorWithFile(file, `${title}.retries must be a non-negative number or an array of { count, condition } objects`);
+    }
   }
 
   if ('testDir' in project && project.testDir !== undefined) {

@@ -353,6 +353,7 @@ jobs:
     if: github.event.deployment_status.state == 'success'
     steps:
     - uses: actions/checkout@v6
+    - name: Set up Python
       uses: actions/setup-python@v6
       with:
         python-version: '3.13'
@@ -1033,6 +1034,8 @@ DEBUG=pw:browser dotnet test
 By default, Playwright launches browsers in headless mode. See in our [Running tests](./running-tests.md#run-tests-in-headed-mode) guide how to run tests in headed mode.
 
 On Linux agents, headed execution requires [Xvfb](https://en.wikipedia.org/wiki/Xvfb) to be installed. Our [Docker image](./docker.md) and GitHub Action have Xvfb pre-installed. To run browsers in headed mode with Xvfb, add `xvfb-run` before the actual command.
+
+Xvfb does not provide a window manager.  Run a window manager on the same display for native window maximization, or use a fixed [`option: Browser.newContext.viewport`] for consistent page dimensions.
 
 ```bash js
 xvfb-run npx playwright test

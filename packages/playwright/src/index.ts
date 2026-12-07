@@ -20,7 +20,6 @@ import path from 'path';
 import * as playwrightLibrary from 'playwright-core';
 import { getActionGroup, renderParamsForCall, renderSubtitleForCall, renderTitleForCall, truncateParam } from '@isomorphic/protocolFormatter';
 import { escapeHTML } from '@isomorphic/stringUtils';
-import { jsonStringifyForceASCII } from '@utils/ascii';
 import { createGuid } from '@utils/crypto';
 import { debugMode } from '@utils/debug';
 import { debugLogger } from '@utils/debugLogger';
@@ -242,12 +241,7 @@ const playwrightFixtures: Fixtures<TestFixtures, WorkerFixtures, UtilityTestFixt
     if (connectOptions) {
       const browser = await playwright[browserName].connect(connectOptions.wsEndpoint, {
         ...connectOptions,
-        exposeNetwork: connectOptions.exposeNetwork,
-        headers: {
-          // HTTP headers are ASCII only (not UTF-8).
-          'x-playwright-launch-options': jsonStringifyForceASCII(_browserOptions),
-          ...connectOptions.headers,
-        },
+        launchOptions: _browserOptions,
       });
       await use(browser);
       await browser.close({ reason: 'Test ended.' });
@@ -275,6 +269,7 @@ const playwrightFixtures: Fixtures<TestFixtures, WorkerFixtures, UtilityTestFixt
   isMobile: [({ contextOptions }, use) => use(contextOptions.isMobile ?? false), { option: true, box: true }],
   javaScriptEnabled: [({ contextOptions }, use) => use(contextOptions.javaScriptEnabled ?? true), { option: true, box: true }],
   locale: [({ contextOptions }, use) => use(contextOptions.locale ?? 'en-US'), { option: true, box: true }],
+  locateOnlyVisible: [({ contextOptions }, use) => use(contextOptions.locateOnlyVisible ?? false), { option: true, box: true }],
   offline: [({ contextOptions }, use) => use(contextOptions.offline ?? false), { option: true, box: true }],
   permissions: [({ contextOptions }, use) => use(contextOptions.permissions), { option: true, box: true }],
   proxy: [({ contextOptions }, use) => use(contextOptions.proxy), { option: true, box: true }],
@@ -308,6 +303,7 @@ const playwrightFixtures: Fixtures<TestFixtures, WorkerFixtures, UtilityTestFixt
     isMobile,
     javaScriptEnabled,
     locale,
+    locateOnlyVisible,
     offline,
     permissions,
     proxy,
@@ -350,6 +346,8 @@ const playwrightFixtures: Fixtures<TestFixtures, WorkerFixtures, UtilityTestFixt
       options.javaScriptEnabled = javaScriptEnabled;
     if (locale !== undefined)
       options.locale = locale;
+    if (locateOnlyVisible !== undefined)
+      options.locateOnlyVisible = locateOnlyVisible;
     if (offline !== undefined)
       options.offline = offline;
     if (permissions !== undefined)
@@ -670,7 +668,10 @@ class SnapshotRecorder {
         } catch {
         }
       }));
+    } else {
+      await Promise.all(this._temporary.map(file => fs.promises.rm(file, { force: true })));
     }
+    this._temporary = [];
   }
 
   async captureTemporary(context: BrowserContextImpl) {

@@ -17,7 +17,7 @@
 
 import { browserTest as it, expect } from '../config/browserTest';
 
-it('should work @smoke', async ({ server, contextFactory }) => {
+it('GE-001 should work @smoke', async ({ server, contextFactory }) => {
   const context = await contextFactory();
   const page = await context.newPage();
   await context.grantPermissions(['geolocation']);
@@ -32,7 +32,7 @@ it('should work @smoke', async ({ server, contextFactory }) => {
   });
 });
 
-it('should throw when invalid longitude', async ({ contextFactory }) => {
+it('GE-002 should throw when invalid longitude', async ({ contextFactory }) => {
   const context = await contextFactory();
   let error = null;
   try {
@@ -43,7 +43,7 @@ it('should throw when invalid longitude', async ({ contextFactory }) => {
   expect(error.message).toContain('geolocation.longitude: precondition -180 <= LONGITUDE <= 180 failed.');
 });
 
-it('should isolate contexts', async ({ server, contextFactory, browser }) => {
+it('GE-003 should isolate contexts', async ({ server, contextFactory, browser }) => {
   const context = await contextFactory();
   const page = await context.newPage();
   await context.grantPermissions(['geolocation']);
@@ -76,7 +76,7 @@ it('should isolate contexts', async ({ server, contextFactory, browser }) => {
   await context2.close();
 });
 
-it('should throw with missing latitude', async ({ contextFactory }) => {
+it('GE-004 should throw with missing latitude', async ({ contextFactory }) => {
   const context = await contextFactory();
   let error = null;
   try {
@@ -88,7 +88,7 @@ it('should throw with missing latitude', async ({ contextFactory }) => {
   expect(error.message).toContain('geolocation.latitude: expected float, got undefined');
 });
 
-it('should not modify passed default options object', async ({ browser }) => {
+it('GE-005 should not modify passed default options object', async ({ browser }) => {
   const geolocation = { longitude: 10, latitude: 10 };
   const options = { geolocation };
   const context = await browser.newContext(options);
@@ -97,7 +97,7 @@ it('should not modify passed default options object', async ({ browser }) => {
   await context.close();
 });
 
-it('should throw with missing longitude in default options', async ({ browser }) => {
+it('GE-006 should throw with missing longitude in default options', async ({ browser }) => {
   let error = null;
   try {
     // @ts-expect-error geolocation must have longitude
@@ -109,23 +109,38 @@ it('should throw with missing longitude in default options', async ({ browser })
   expect(error.message).toContain('geolocation.longitude: expected float, got undefined');
 });
 
-it('should use context options', async ({ browser, server }) => {
+it('GE-007 should use context options', {
+  annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright/issues/44509' },
+}, async ({ browser, server }) => {
   const options = { geolocation: { longitude: 10, latitude: 10 }, permissions: ['geolocation'] };
   const context = await browser.newContext(options);
   const page = await context.newPage();
   await page.goto(server.EMPTY_PAGE);
 
-  const geolocation = await page.evaluate(() => new Promise(resolve => navigator.geolocation.getCurrentPosition(position => {
+  const getGeolocation = () => new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(position => {
     resolve({ latitude: position.coords.latitude, longitude: position.coords.longitude });
-  })));
-  expect(geolocation).toEqual({
+  }, error => reject(new Error(error.message)), { timeout: 5000 }));
+  expect(await page.evaluate(getGeolocation)).toEqual({
     latitude: 10,
     longitude: 10
   });
+
+  await page.evaluate(async url => {
+    const iframe = document.createElement('iframe');
+    iframe.allow = 'geolocation';
+    iframe.src = url;
+    document.body.appendChild(iframe);
+    await new Promise(resolve => iframe.onload = resolve);
+  }, server.CROSS_PROCESS_PREFIX + '/empty.html');
+  expect(await page.frames()[1].evaluate(getGeolocation)).toEqual({ latitude: 10, longitude: 10 });
+  await context.setGeolocation({ latitude: 20, longitude: 20 });
+  expect(await page.frames()[1].evaluate(getGeolocation)).toEqual({ latitude: 20, longitude: 20 });
+  await page.locator('iframe').evaluate(iframe => iframe.remove());
+  expect(await page.evaluate(getGeolocation)).toEqual({ latitude: 20, longitude: 20 });
   await context.close();
 });
 
-it('watchPosition should be notified', async ({ server, contextFactory }) => {
+it('GE-008 watchPosition should be notified', async ({ server, contextFactory }) => {
   const context = await contextFactory();
   const page = await context.newPage();
   await context.grantPermissions(['geolocation']);
@@ -159,7 +174,7 @@ it('watchPosition should be notified', async ({ server, contextFactory }) => {
   expect(allMessages).toContain('lat=40 lng=50');
 });
 
-it('should use context options for popup', async ({ contextFactory, server }) => {
+it('GE-009 should use context options for popup', async ({ contextFactory, server }) => {
   const context = await contextFactory();
   const page = await context.newPage();
   await context.grantPermissions(['geolocation']);

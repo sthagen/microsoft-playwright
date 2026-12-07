@@ -15,6 +15,7 @@
  */
 
 import EventEmitter from 'events';
+import path from 'path';
 
 import { registry } from 'playwright-core/lib/coreBundle';
 
@@ -107,9 +108,9 @@ export class TestRunner extends EventEmitter<TestRunnerEventMap> {
     super();
     this.configLocation = configLocation;
     this._configCLIOverrides = configCLIOverrides;
-    this._watcher = new FSWatcher(events => {
+    this._watcher = new FSWatcher(files => {
       const collector = new Set<string>();
-      events.forEach(f => cc.collectAffectedTestFiles(f.file, collector));
+      files.forEach(file => cc.collectAffectedTestFiles(file, collector));
       this.emit(TestRunnerEvent.TestFilesChanged, [...collector]);
     });
   }
@@ -162,7 +163,7 @@ export class TestRunner extends EventEmitter<TestRunnerEventMap> {
     if (!config)
       return { status: 'failed', env: [] };
 
-    const { status, cleanup } = await runTasksDeferCleanup(new TestRun(config, reporter), [
+    const { status, cleanup } = await runTasksDeferCleanup(new TestRun(config, reporter, { includeNonDefaultProjects: true }), [
       ...createGlobalSetupTasks(config),
     ]);
 
@@ -269,7 +270,10 @@ export class TestRunner extends EventEmitter<TestRunnerEventMap> {
   }
 
   private async _updateWatcher(reportPending: boolean) {
-    await this._watcher.update([...this._watchedProjectDirs, ...this._watchedTestDependencies], [...this._ignoredProjectOutputs], reportPending);
+    await this._watcher.update({
+      paths: [...this._watchedProjectDirs, ...this._watchedTestDependencies],
+      ignoredFolders: [...this._ignoredProjectOutputs],
+    }, reportPending);
   }
 
   async runTests(userReporter: AnyReporter, params: RunTestsParams): Promise<{ status: FullResultStatus }> {
@@ -342,11 +346,20 @@ export class TestRunner extends EventEmitter<TestRunnerEventMap> {
     return { status: await run };
   }
 
-  async watch(fileNames: string[]) {
-    this._watchedTestDependencies = new Set();
-    for (const fileName of fileNames) {
-      this._watchedTestDependencies.add(fileName);
-      cc.dependenciesForTestFile(fileName).forEach(file => this._watchedTestDependencies.add(file));
+  async watch(paths: string[]) {
+    this._watchedTestDependencies = new Set(paths);
+    const directoryPrefixes = paths.map(p => p.endsWith(path.sep) ? p : p + path.sep);
+    const testFileNames = cc.testFileNames();
+    const watchedTestFiles = new Set<string>();
+    for (const testFile of testFileNames) {
+      if (paths.includes(testFile) || directoryPrefixes.some(prefix => testFile.startsWith(prefix)))
+        watchedTestFiles.add(testFile);
+    }
+    for (const testFile of watchedTestFiles) {
+      for (const dependency of cc.dependenciesForTestFile(testFile)) {
+        if (!directoryPrefixes.some(prefix => dependency.startsWith(prefix)))
+          this._watchedTestDependencies.add(dependency);
+      }
     }
     await this._updateWatcher(true);
   }
@@ -447,7 +460,7 @@ export async function runAllTestsWithConfig(config: FullConfigInternal, options:
     ...createRunTestsTasks(config),
   ];
 
-  const testRun = new TestRun(config, reporter, { ...options, pauseAtEnd: config.configCLIOverrides.pause, pauseOnError: config.configCLIOverrides.pause });
+  const testRun = new TestRun(config, reporter, options);
   const status = await runTasks(testRun, tasks, config.config.globalTimeout);
 
   // Calling process.exit() might truncate large stdout/stderr output.

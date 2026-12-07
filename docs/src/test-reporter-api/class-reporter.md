@@ -74,8 +74,6 @@ export default defineConfig({
 });
 ```
 
-When `--reporter-only-failures` is set, custom reporters receive `onlyFailures: true` in their constructor options.
-
 Here is a typical order of reporter calls:
 * [`method: Reporter.onBegin`] is called once with a root suite that contains all other suites and tests. Learn more about [suites hierarchy][Suite].
 * [`method: Reporter.onTestBegin`] is called for each test run. It is given a [TestCase] that is executed, and a [TestResult] that is almost empty. Test result will be populated while the test runs (for example, with steps and stdio) and will get final `status` once the test finishes.
@@ -123,7 +121,7 @@ The root suite that contains all projects, files and test cases.
 ## optional async method: Reporter.onEnd
 * since: v1.10
 - `result` ?<[Object]>
-  - `status` ?<[FullStatus]<"passed"|"failed"|"timedout"|"interrupted">>
+  - `status` "FullStatus" ?<"passed"|"failed"|"timedout"|"interrupted">
 
 Called after all tests have been run, or testing has been interrupted. Note that this method may return a [Promise] and Playwright Test will await it.
 Reporter is allowed to override the status and hence affect the exit code of the test runner.
@@ -131,7 +129,7 @@ Reporter is allowed to override the status and hence affect the exit code of the
 ### param: Reporter.onEnd.result
 * since: v1.10
 - `result` <[Object]>
-  - `status` <[FullStatus]<"passed"|"failed"|"timedout"|"interrupted">> Test run status.
+  - `status` "FullStatus" <"passed"|"failed"|"timedout"|"interrupted"> Test run status.
   - `startTime` <[Date]> Test run start wall time.
   - `duration` <[int]> Test run duration in milliseconds.
 

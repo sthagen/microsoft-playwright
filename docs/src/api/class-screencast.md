@@ -41,8 +41,7 @@ Higher frame rates make animations and scrolling smoother at the cost of more CP
 
 ### option: Screencast.start.onFrame
 * since: v1.59
-- `onFrame` <[function]\([Object]\): [Promise]>
-  * alias: ScreencastFrame
+- `onFrame` "ScreencastFrame" <[function]\([Object]\): [Promise]>
   - `data` <[Buffer]> JPEG-encoded frame data.
   - `timestamp` <[float]> The timestamp of when the frame was presented by the browser, in milliseconds since the Unix epoch.
   - `viewportWidth` <[int]> Width of the page viewport at the time the frame was captured.
@@ -56,6 +55,10 @@ Callback that receives JPEG-encoded frame data along with the page viewport size
 
 Path where the video should be saved when the screencast is stopped. When provided, video recording is started.
 
+The file extension selects the video format:
+* `.webm` records VP9 video in a WebM file. All browsers support this format.
+* `.mp4` records AV1 video in an MP4 file with the built-in encoder of the browser. Only Chromium supports this format, other browsers throw an error. The video keeps the aspect ratio of the page and fits into [`option: Screencast.start.size`]. [`option: Screencast.start.quality`] does not apply to it.
+
 ### option: Screencast.start.quality
 * since: v1.59
 - `quality` <[int]>
@@ -64,8 +67,8 @@ The quality of the image, between 0-100.
 
 ### option: Screencast.start.size
 * since: v1.59
-- `size` ?<[Object]>
-  * alias-csharp: ScreencastSize
+- `size` "ScreencastSize" ?<[Object]>
+  * alias-java: Size
   - `width` <[int]> Max frame width in pixels.
   - `height` <[int]> Max frame height in pixels.
 
@@ -133,7 +136,7 @@ How long each annotation is displayed in milliseconds. Defaults to `500`.
 
 ### option: Screencast.showActions.position
 * since: v1.59
-- `position` ?<[AnnotatePosition]<"top-left"|"top"|"top-right"|"bottom-left"|"bottom"|"bottom-right">>
+- `position` "AnnotatePosition" ?<"top-left"|"top"|"top-right"|"bottom-left"|"bottom"|"bottom-right">
 
 Position of the action title overlay. Defaults to `"top-right"`.
 
@@ -146,7 +149,7 @@ Font size of the action title in pixels. Defaults to `24`.
 
 ### option: Screencast.showActions.cursor
 * since: v1.61
-- `cursor` ?<[ScreencastCursor]<"none"|"pointer">>
+- `cursor` "ScreencastCursor" ?<"none"|"pointer">
 
 Cursor decoration shown for pointer actions. `"pointer"` (the default) renders
 a mouse pointer that animates from the previous action point to the next one.
@@ -154,8 +157,7 @@ a mouse pointer that animates from the previous action point to the next one.
 
 ### option: Screencast.showActions.style
 * since: v1.64
-- `style` ?<[Object]>
-  * alias: ScreencastActionStyle
+- `style` "ScreencastActionStyle" ?<[Object]>
   - `point` ?<[string]> CSS declarations for the marker at the action point. The marker is positioned at the action point, has zero size and is centered on the point, so its size and look come from this style. Not shown when omitted.
   - `highlight` ?<[string]> CSS declarations for the box that covers the target element. The box is positioned and sized to the element bounds. Not shown when omitted.
   - `title` ?<[string]> CSS declarations for the action title, for example `'font-size: 32px; background: #333'`. The title is placed according to [`option: Screencast.showActions.position`].

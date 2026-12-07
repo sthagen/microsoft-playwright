@@ -16,6 +16,9 @@
 
 // @ts-nocheck
 
+import path from 'path';
+import { stripVTControlCharacters } from 'util';
+
 import { test as baseTest, expect } from './ui-mode-fixtures';
 import { TestServerConnection } from '../../packages/playwright/lib/isomorphic';
 import ws from 'ws';
@@ -125,6 +128,71 @@ test('file watching', async ({ startTestServer, writeFiles }, testInfo) => {
   ]);
 });
 
+test('file watching with a directory', async ({ startTestServer, writeFiles }, testInfo) => {
+  // The VS Code extension watches the test dir with a trailing separator when watching all tests,
+  // and a directory without it when watching a folder.
+  await writeFiles({
+    'a.test.ts': `
+      import { test } from '@playwright/test';
+      test('foo', () => {});
+      `,
+  });
+
+  const testServerConnection = await startTestServer();
+  expect(await testServerConnection.runTests({ locations: [] })).toEqual({ status: 'passed' });
+
+  await testServerConnection.watch({ fileNames: [testInfo.outputPath() + path.sep] });
+
+  await writeFiles({
+    'a.test.ts': `
+      import { test } from '@playwright/test';
+      test('foo', () => {});
+      test('bar', () => {});
+      `,
+  });
+
+  const changedEvents = () => testServerConnection.events.filter(e => e[0] === 'testFilesChanged');
+  await expect.poll(changedEvents).toEqual([
+    ['testFilesChanged', { testFiles: [testInfo.outputPath('a.test.ts')] }]
+  ]);
+});
+
+for (const separator of ['', path.sep]) {
+  test(`directory watching with external dependency${separator ? ' and trailing separator' : ''}`, {
+    annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright/issues/44299' },
+  }, async ({ startTestServer, writeFiles }, testInfo) => {
+    await writeFiles({
+      'playwright.config.ts': `
+        export default { testDir: './tests' };
+      `,
+      'utils/helper.ts': `
+        export const expected = 42;
+      `,
+      'tests/nested/a.test.ts': `
+        import { test, expect } from '@playwright/test';
+        import { expected } from '../../utils/helper';
+        test('foo', () => expect(expected).toBe(123));
+      `,
+    });
+
+    const testServerConnection = await startTestServer();
+    const tests = await testServerConnection.listTests({});
+    expect(tests.report.map(e => e.method)).toEqual(['onConfigure', 'onProject', 'onBegin', 'onEnd']);
+
+    await testServerConnection.watch({ fileNames: [testInfo.outputPath('tests') + separator] });
+    await writeFiles({
+      'utils/helper.ts': `
+        export const expected = 123;
+      `,
+    });
+
+    await expect.poll(() => testServerConnection.events).toEqual([
+      ['testFilesChanged', { testFiles: [testInfo.outputPath('tests', 'nested', 'a.test.ts')] }]
+    ]);
+    expect(await testServerConnection.runTests({ locations: [] })).toEqual({ status: 'passed' });
+  });
+}
+
 test('should list tests with testIdAttribute', async ({ startTestServer, writeFiles }) => {
   await writeFiles({
     'a.test.ts': `
@@ -132,7 +200,7 @@ test('should list tests with testIdAttribute', async ({ startTestServer, writeFi
       test('foo', () => {});
       `,
     'playwright.config.ts': `
-        module.exports = {
+        export default {
         projects: [{
           name: 'chromium',
           use: {
@@ -157,7 +225,7 @@ test('should list non-default projects', async ({ startTestServer, writeFiles })
       test('foo', () => {});
       `,
     'playwright.config.ts': `
-      module.exports = {
+      export default {
         projects: [
           { name: 'default' },
           { name: 'non-default', default: false },
@@ -194,6 +262,77 @@ test('stdio interception', async ({ startTestServer, writeFiles }) => {
   ]));
 });
 
+test('project web servers live until global teardown', {
+  annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright/issues/43853' },
+}, async ({ startTestServer, writeFiles }) => {
+  const port = test.info().workerIndex * 2 + 12500;
+  const simpleServerPath = path.join(__dirname, 'assets', 'simple-server.js');
+  await writeFiles({
+    'playwright.config.ts': `
+      export default {
+        projects: [
+          {
+            name: 'local',
+            default: false,
+            webServer: {
+              command: 'node ${JSON.stringify(simpleServerPath)} ${port}',
+              port: ${port},
+              stdout: 'pipe',
+            },
+          },
+          { name: 'production', use: { baseURL: 'https://production.example' } },
+        ],
+      };
+    `,
+    'a.test.ts': `
+      import { test, expect } from '@playwright/test';
+      test('connect', async ({ request, baseURL }, testInfo) => {
+        if (testInfo.project.name === 'local') {
+          expect(baseURL).toBe('http://localhost:${port}');
+          expect(await (await request.get('/hello')).text()).toBe('hello');
+        } else {
+          expect(baseURL).toBe('https://production.example');
+        }
+      });
+    `,
+  });
+  const connection = await startTestServer();
+  await connection.initialize({ interceptStdio: true });
+  const listed = await connection.listTests({});
+  expect(connection.events.filter(e => e[0] === 'stdio' && e[1].text?.includes('[WebServer]'))).toEqual([]);
+  expect((await connection.runGlobalSetup({})).status).toBe('passed');
+  const testId = name => listed.report.find(e => e.method === 'onProject' && e.params.project.name === name).params.project.suites[0].entries[0].testId;
+  const serverOutput = () => stripVTControlCharacters(connection.events.filter(e => e[0] === 'stdio').map(e => e[1].text || '').join(''));
+  const serverIsRunning = () => fetch(`http://localhost:${port}/hello`).then(r => r.ok, () => false);
+
+  expect(await connection.runTests({ locations: [], testIds: [testId('production')] })).toEqual({ status: 'passed' });
+  expect(serverOutput().match(/\[WebServer\] listening/g)).toHaveLength(1);
+  expect(await connection.runTests({ locations: [], testIds: [testId('local')] })).toEqual({ status: 'passed' });
+  expect(serverOutput().match(/\[WebServer\] listening/g)).toHaveLength(1);
+  expect(await serverIsRunning()).toBe(true);
+  expect(await connection.runTests({ locations: [], projects: ['local'] })).toEqual({ status: 'passed' });
+  expect(serverOutput().match(/\[WebServer\] listening/g)).toHaveLength(1);
+  expect((await connection.runGlobalTeardown({})).status).toBe('passed');
+  await expect.poll(serverIsRunning).toBe(false);
+  expect((await connection.runGlobalSetup({})).status).toBe('passed');
+  expect(await serverIsRunning()).toBe(true);
+  expect((await connection.runGlobalTeardown({})).status).toBe('passed');
+  await expect.poll(serverIsRunning).toBe(false);
+
+  await writeFiles({
+    'playwright.config.ts': `
+      export default {
+        projects: [{ name: 'local', webServer: { command: 'echo server', port: ${port}, url: 'http://localhost:${port}' } }],
+      };
+    `,
+  });
+  const invalid = await connection.listTests({});
+  expect(invalid.status).toBe('failed');
+  expect(invalid.report.map(e => e.method)).toEqual(['onConfigure', 'onError', 'onBegin', 'onEnd']);
+  expect(invalid.report.find(e => e.method === 'onError').params.error.message).toContain(
+      "Either 'port' or 'url' should be specified in projects[local].webServer.");
+});
+
 test('find related test files errors', async ({ startTestServer, writeFiles }) => {
   await writeFiles({
     'a.spec.ts': `
@@ -208,23 +347,42 @@ test('find related test files errors', async ({ startTestServer, writeFiles }) =
   const aSpecTs = test.info().outputPath('a.spec.ts');
   const result = await testServerConnection.findRelatedTestFiles({ files: [aSpecTs] });
   expect(result).toEqual({ testFiles: [], errors: [
-    expect.objectContaining({ message: expect.stringContaining(`Identifier 'a' has already been declared`) }),
+    expect.objectContaining({ message: expect.stringContaining(`has already been declared`) }),
     expect.objectContaining({ message: expect.stringContaining(`No tests found`) }),
   ] });
 
   expect((await testServerConnection.runGlobalTeardown({})).status).toBe('passed');
 });
 
-test('find related test files', async ({ startTestServer, writeFiles }) => {
-  await writeFiles(filesWithDependency);
+test('find related test files', {
+  annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright/issues/43824' },
+}, async ({ startTestServer, writeFiles }) => {
   const testServerConnection = await startTestServer();
+  await writeFiles({
+    ...filesWithDependency,
+    'package.json': `{ "type": "module" }`,
+    'src/other.test.ts': `
+      import { test, expect } from '@playwright/test';
+      import { label } from './button';
+      test('pass', () => expect(label).toBe('Button'));
+    `,
+    'src/unrelated.test.ts': `
+      import { test } from '@playwright/test';
+      test('pass', () => {});
+    `,
+    'src/button.ts': `export { label } from './label';`,
+    'src/label.ts': `export const label = 'Button';`,
+  });
   await testServerConnection.initialize({ interceptStdio: true });
   expect((await testServerConnection.runGlobalSetup({})).status).toBe('passed');
 
   const buttonTs = test.info().outputPath('src/button.ts');
   const buttonTestTs = test.info().outputPath('src/button.test.ts');
   const result = await testServerConnection.findRelatedTestFiles({ files: [buttonTs] });
-  expect(result).toEqual({ testFiles: [buttonTestTs] });
+  const otherTestTs = test.info().outputPath('src/other.test.ts');
+  expect(result).toEqual({ testFiles: [buttonTestTs, otherTestTs] });
+  expect(await testServerConnection.findRelatedTestFiles({ files: [test.info().outputPath('src/label.ts')] }))
+      .toEqual({ testFiles: [buttonTestTs, otherTestTs] });
 
   expect((await testServerConnection.runGlobalTeardown({})).status).toBe('passed');
 });

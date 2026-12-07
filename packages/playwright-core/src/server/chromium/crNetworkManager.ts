@@ -31,7 +31,6 @@ import type * as frames from '../frames';
 import type { Page } from '../page';
 import type * as types from '../types';
 import type { HttpCredentials } from '@protocol/structs';
-import type { CRPage } from './crPage';
 import type { CRServiceWorker } from './crServiceWorker';
 
 
@@ -47,7 +46,8 @@ export class CRNetworkManager {
   private _serviceWorker: CRServiceWorker | null;
   private _requestIdToRequest = new Map<string, InterceptableRequest>();
   private _requestIdToRequestWillBeSentEvent = new Map<string, { sessionInfo: SessionInfo, event: Protocol.Network.requestWillBeSentPayload }>();
-  private _credentials: HttpCredentials[] | null = null;
+  private _credentials: HttpCredentials[] | undefined;
+  private _proxyCredentials: HttpCredentials | undefined;
   private _attemptedAuthentications = new Set<string>();
   private _userRequestInterceptionEnabled = false;
   private _protocolRequestInterceptionEnabled = false;
@@ -122,8 +122,9 @@ export class CRNetworkManager {
     }));
   }
 
-  async authenticate(credentials: HttpCredentials[] | null) {
+  async authenticate(credentials: HttpCredentials[] | undefined, proxyCredentials: HttpCredentials | undefined) {
     this._credentials = credentials;
+    this._proxyCredentials = proxyCredentials;
     await this._updateProtocolRequestInterception();
   }
 
@@ -137,9 +138,20 @@ export class CRNetworkManager {
   private async _setOfflineForSession(info: SessionInfo, initial?: boolean) {
     if (initial && !this._offline)
       return;
-    // Workers are affected by the owner frame's Network.emulateNetworkConditions.
-    if (info.workerFrame)
+    if (info.workerFrame) {
+      // Network.emulateNetworkConditions in the owner frame updates navigator.onLine.
+      // Network.emulateNetworkConditionsByRule in the worker applies to fetch(). It is quite new, so may fail.
+      await info.session._sendMayFail('Network.emulateNetworkConditionsByRule', {
+        matchedNetworkConditions: [{
+          urlPattern: '',
+          offline: this._offline,
+          latency: 0,
+          downloadThroughput: -1,
+          uploadThroughput: -1,
+        }],
+      });
       return;
+    }
     await info.session.send('Network.emulateNetworkConditions', {
       offline: this._offline,
       // values of 0 remove any active throttling. crbug.com/456324#c9
@@ -155,7 +167,7 @@ export class CRNetworkManager {
   }
 
   async _updateProtocolRequestInterception() {
-    const enabled = this._userRequestInterceptionEnabled || !!this._credentials?.length;
+    const enabled = this._userRequestInterceptionEnabled || !!this._credentials?.length || !!this._proxyCredentials;
     if (enabled === this._protocolRequestInterceptionEnabled)
       return;
     this._protocolRequestInterceptionEnabled = enabled;
@@ -227,15 +239,18 @@ export class CRNetworkManager {
 
   _onAuthRequired(sessionInfo: SessionInfo, event: Protocol.Fetch.authRequiredPayload) {
     let response: 'Default' | 'CancelAuth' | 'ProvideCredentials' = 'Default';
-    const credentials = findMatchingHttpCredentials(this._credentials || undefined, event.request.url);
-    if (this._attemptedAuthentications.has(event.requestId)) {
+    // Proxy credentials only answer the proxy's challenge, never the website's.
+    const isProxy = event.authChallenge.source === 'Proxy';
+    const credentials = isProxy ? this._proxyCredentials : findMatchingHttpCredentials(this._credentials, event.request.url);
+    const attemptKey = authAttemptKey(event.requestId, isProxy);
+    if (this._attemptedAuthentications.has(attemptKey)) {
       response = 'CancelAuth';
     } else if (credentials) {
       response = 'ProvideCredentials';
-      this._attemptedAuthentications.add(event.requestId);
+      this._attemptedAuthentications.add(attemptKey);
     }
     const { username, password } = credentials || { username: undefined, password: undefined };
-    sessionInfo.session._sendMayFail('Fetch.continueWithAuth', {
+    void sessionInfo.session._sendMayFail('Fetch.continueWithAuth', {
       requestId: event.requestId,
       authChallengeResponse: { response, username, password },
     });
@@ -245,7 +260,7 @@ export class CRNetworkManager {
     if (!event.networkId) {
       // Fetch without networkId means that request was not recognized by inspector, and
       // it will never receive Network.requestWillBeSent. Continue the request to not affect it.
-      sessionInfo.session._sendMayFail('Fetch.continueRequest', { requestId: event.requestId });
+      void sessionInfo.session._sendMayFail('Fetch.continueRequest', { requestId: event.requestId });
       return;
     }
     if (event.request.url.startsWith('data:'))
@@ -269,10 +284,18 @@ export class CRNetworkManager {
         //
         // Note: make sure not to prematurely continue the redirect, which shares the
         // `networkId` between the original request and the redirect.
-        sessionInfo.session._sendMayFail('Fetch.continueRequest', {
+        void sessionInfo.session._sendMayFail('Fetch.continueRequest', {
           ...alreadyContinuedParams,
           requestId: event.requestId,
         });
+        return;
+      }
+      if (existingRequest && !existingRequest._interceptionId && !event.redirectedRequestId) {
+        // The request was reported while interception was disabled, so it has no route.
+        // It can still be paused if interception is enabled again before the request
+        // reaches the network, for example when a service worker holds it. Nothing else
+        // will continue it, so continue it now.
+        void sessionInfo.session._sendMayFail('Fetch.continueRequest', { requestId: event.requestId });
         return;
       }
       this._requestIdToRequestPausedEvent.set(requestId, { sessionInfo, event });
@@ -298,11 +321,12 @@ export class CRNetworkManager {
     if (!frame && this._page && requestPausedEvent && requestPausedEvent.frameId)
       frame = this._page.frameManager.frame(requestPausedEvent.frameId);
 
-    // Check if it's main resource request interception (targetId === main frame id).
-    if (!frame && this._page && requestWillBeSentEvent.frameId === (this._page?.delegate as CRPage)._targetId) {
-      // Main resource request for the page is being intercepted so the Frame is not created
-      // yet. Precreate it here for the purposes of request interception. It will be updated
-      // later as soon as the request continues and we receive frame tree from the page.
+    // Check if it's main resource request interception.
+    if (!frame && this._page && requestWillBeSentEvent.frameId && !this._page.frameManager.mainFrame()) {
+      // Main resource request for the page is being intercepted before we receive the frame tree,
+      // so the main frame is not created yet, and this request must belong to the main frame.
+      // Precreate it here for the purposes of request interception. It will be updated
+      // later as soon as we receive frame tree from the page.
       frame = this._page.frameManager.frameAttached(requestWillBeSentEvent.frameId, null);
     }
 
@@ -320,7 +344,7 @@ export class CRNetworkManager {
       ];
       if (requestHeaders['Access-Control-Request-Headers'])
         responseHeaders.push({ name: 'Access-Control-Allow-Headers', value: requestHeaders['Access-Control-Request-Headers'] });
-      requestPausedSessionInfo!.session._sendMayFail('Fetch.fulfillRequest', {
+      void requestPausedSessionInfo!.session._sendMayFail('Fetch.fulfillRequest', {
         requestId: requestPausedEvent.requestId,
         responseCode: 204,
         responsePhrase: network.statusText(204),
@@ -333,7 +357,7 @@ export class CRNetworkManager {
     // Non-service-worker requests MUST have a frame—if they don't, we pretend there was no request
     if (!frame && !this._serviceWorker) {
       if (requestPausedEvent)
-        requestPausedSessionInfo!.session._sendMayFail('Fetch.continueRequest', { requestId: requestPausedEvent.requestId });
+        void requestPausedSessionInfo!.session._sendMayFail('Fetch.continueRequest', { requestId: requestPausedEvent.requestId });
       return;
     }
 
@@ -348,7 +372,7 @@ export class CRNetworkManager {
           const originalHeaders = Object.entries(requestPausedEvent.request.headers).map(([name, value]) => ({ name, value }));
           headersOverride = removeCookieHeader(network.applyHeadersOverrides(originalHeaders, headersOverride));
         }
-        requestPausedSessionInfo!.session._sendMayFail('Fetch.continueRequest', { requestId: requestPausedEvent.requestId, headers: headersOverride });
+        void requestPausedSessionInfo!.session._sendMayFail('Fetch.continueRequest', { requestId: requestPausedEvent.requestId, headers: headersOverride });
       } else {
         route = new RouteImpl(requestPausedSessionInfo!.session, requestPausedEvent.requestId);
       }
@@ -428,8 +452,10 @@ export class CRNetworkManager {
 
   _deleteRequest(request: InterceptableRequest) {
     this._requestIdToRequest.delete(request._requestId);
-    if (request._interceptionId)
-      this._attemptedAuthentications.delete(request._interceptionId);
+    if (request._interceptionId) {
+      this._attemptedAuthentications.delete(authAttemptKey(request._interceptionId, true));
+      this._attemptedAuthentications.delete(authAttemptKey(request._interceptionId, false));
+    }
   }
 
   _handleRequestRedirect(request: InterceptableRequest, responsePayload: Protocol.Network.Response, timestamp: number, hasExtraInfo: boolean) {
@@ -481,7 +507,7 @@ export class CRNetworkManager {
     const response = request.request._existingResponse();
     if (response) {
       response.setTransferSize(event.encodedDataLength);
-      response.responseHeadersSize().then(size => response.setEncodedBodySize(event.encodedDataLength - size));
+      void response.responseHeadersSize().then(size => response.setEncodedBodySize(event.encodedDataLength - size));
       response._requestFinished(helper.secondsToRoundishMillis(event.timestamp - request._timestamp));
     }
     this._deleteRequest(request);
@@ -520,8 +546,9 @@ export class CRNetworkManager {
       request.request.setRawRequestHeaders(null);
     }
     this._deleteRequest(request);
-    // Chromium aborts 204 responses, other browsers finish them.
-    if (response?.status() === 204) {
+    // Chromium aborts 204 subresource responses, other browsers finish them.
+    // A 204 navigation never commits, so it must fail to abort the pending navigation.
+    if (response?.status() === 204 && !request.request.isNavigationRequest()) {
       (this._page?.frameManager || this._serviceWorker)!.reportRequestFinished(request.request, response);
       return;
     }
@@ -934,4 +961,8 @@ function toResourceType(type: Protocol.Network.ResourceType): network.ResourceTy
     default:
       return 'other';
   }
+}
+
+function authAttemptKey(interceptionId: string, isProxy: boolean) {
+  return `${interceptionId}:${isProxy ? 'proxy' : 'server'}`;
 }

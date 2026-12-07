@@ -31,6 +31,8 @@ type SerializedFSOperation = {
 } | {
   op: 'copyFile', from: string, to: string,
 } | {
+  op: 'removeFile', file: string,
+} | {
   op: 'zip', entries: NameValue[], zipFileName: string,
 };
 
@@ -84,6 +86,11 @@ export class SerializedFS {
     this._flushFile(from);
     this._buffers.delete(to); // No need to flush the buffer since we'll overwrite anyway.
     this._appendOperation({ op: 'copyFile', from, to });
+  }
+
+  removeFile(file: string) {
+    this._buffers.delete(file);
+    this._appendOperation({ op: 'removeFile', file });
   }
 
   async sync() {
@@ -148,10 +155,14 @@ export class SerializedFS {
         // Note: 'wx' flag only writes when the file does not exist.
         // See https://nodejs.org/api/fs.html#file-system-flags.
         // This way tracing never have to write the same resource twice.
-        if (op.skipIfExists)
-          await fs.promises.writeFile(op.file, op.content, { flag: 'wx' }).catch(() => {});
-        else
+        if (op.skipIfExists) {
+          await fs.promises.writeFile(op.file, op.content, { flag: 'wx' }).catch(error => {
+            if (error.code !== 'EEXIST')
+              throw error;
+          });
+        } else {
           await fs.promises.writeFile(op.file, op.content);
+        }
         return;
       }
       case 'copyFile': {
@@ -160,6 +171,10 @@ export class SerializedFS {
       }
       case 'appendFile': {
         await fs.promises.appendFile(op.file, op.content);
+        return;
+      }
+      case 'removeFile': {
+        await fs.promises.rm(op.file, { force: true });
         return;
       }
       case 'zip': {

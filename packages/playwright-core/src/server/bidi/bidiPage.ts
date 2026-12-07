@@ -152,7 +152,7 @@ export class BidiPage implements PageDelegate {
     const context = new dom.FrameExecutionContext(delegate, frame, 'main');
     frame.contextCreated('main', context);
     this._contextIdToContext.set(realmInfo.realm, context);
-    this._createUtilityWorld(realmInfo, frame, context);
+    void this._createUtilityWorld(realmInfo, frame, context);
   }
 
   private async _createUtilityWorld(realmInfo: bidi.Script.WindowRealmInfo, frame: frames.Frame, mainContext: dom.FrameExecutionContext) {
@@ -367,6 +367,17 @@ export class BidiPage implements PageDelegate {
   }
 
   async updateEmulateMedia(): Promise<void> {
+    const features = this._page.emulatedMedia();
+    const colorScheme =
+      features.colorScheme === 'no-override'
+        ? null
+        : features.colorScheme === 'no-preference'
+          ? undefined
+          : features.colorScheme;
+    await this._session.send('emulation.setMediaFeaturesOverride', {
+      features: { 'prefers-color-scheme': colorScheme },
+      contexts: [this._session.sessionId, ...this._session._browsingContexts],
+    });
   }
 
   async updateUserAgent(): Promise<void> {
@@ -416,7 +427,7 @@ export class BidiPage implements PageDelegate {
   }
 
   async updateHttpCredentials() {
-    await this._networkManager.setCredentials(this._browserContext._options.httpCredentials);
+    await this._networkManager.setCredentials(this._browserContext._options.httpCredentials, this._browserContext.proxyCredentials());
   }
 
   async updateFileChooserInterception() {
@@ -491,7 +502,7 @@ export class BidiPage implements PageDelegate {
 
   async closePage(runBeforeUnload: boolean): Promise<void> {
     if (runBeforeUnload) {
-      this._session.sendMayFail('browsingContext.close', {
+      void this._session.sendMayFail('browsingContext.close', {
         context: this._session.sessionId,
         promptUnload: runBeforeUnload,
       });
@@ -678,7 +689,7 @@ export class BidiPage implements PageDelegate {
   async setInputFilePaths(progress: Progress, handle: dom.ElementHandle<HTMLInputElement>, paths: string[]): Promise<void> {
     const fromContext = toBidiExecutionContext(handle._context);
     await progress.race(this._session.send('input.setFiles', {
-      context: this._session.sessionId,
+      context: handle._frame._id,
       element: await progress.race(fromContext.nodeIdForElementHandle(handle)),
       files: paths,
     }));

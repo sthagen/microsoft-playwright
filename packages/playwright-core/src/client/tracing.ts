@@ -14,9 +14,11 @@
  * limitations under the License.
  */
 
+import path from 'path';
+
 import { isRegExp, isString } from '@isomorphic/rtti';
 import { Artifact } from './artifact';
-import { ChannelOwner } from './channelOwner';
+import { ChannelOwner, apiCall, internal } from './channelOwner';
 import { DisposableStub } from './disposable';
 import { kNoTimeout } from './timeoutSettings';
 
@@ -42,31 +44,29 @@ export class Tracing extends ChannelOwner<channels.TracingChannel> implements ap
     super(parent, type, guid, initializer);
   }
 
+  @apiCall()
   async start(options: { name?: string, title?: string, snapshots?: boolean | { dom?: boolean, aria?: boolean, screen?: boolean }, screenshots?: boolean, _coverage?: boolean, sources?: boolean, live?: boolean } = {}) {
-    await this._wrapApiCall(async () => {
-      this._includeSources = !!options.sources;
-      this._isLive = !!options.live;
-      const snapshots = typeof options.snapshots === 'object' ? options.snapshots : { dom: options.snapshots };
-      await this._channel.tracingStart({
-        name: options.name,
-        snapshotDom: snapshots.dom,
-        snapshotAria: snapshots.aria,
-        snapshotScreen: snapshots.screen,
-        screencast: options.screenshots,
-        coverage: options._coverage,
-        live: options.live,
-      }, kNoTimeout);
-      const { traceName } = await this._channel.tracingStartChunk({ name: options.name, title: options.title }, kNoTimeout);
-      await this._startCollectingStacks(traceName, this._isLive);
-    });
+    this._includeSources = !!options.sources;
+    this._isLive = !!options.live;
+    const snapshots = typeof options.snapshots === 'object' ? options.snapshots : { dom: options.snapshots };
+    await this._channel.tracingStart({
+      name: options.name,
+      snapshotDom: snapshots.dom,
+      snapshotAria: snapshots.aria,
+      snapshotScreen: snapshots.screen,
+      screencast: options.screenshots,
+      coverage: options._coverage,
+      live: options.live,
+    }, kNoTimeout);
+    const { traceName } = await this._channel.tracingStartChunk({ name: options.name, title: options.title }, kNoTimeout);
+    await this._startCollectingStacks(traceName, this._isLive);
     return new DisposableStub(() => this.stop());
   }
 
+  @apiCall()
   async startChunk(options: { name?: string, title?: string } = {}) {
-    await this._wrapApiCall(async () => {
-      const { traceName } = await this._channel.tracingStartChunk(options, kNoTimeout);
-      await this._startCollectingStacks(traceName, this._isLive);
-    });
+    const { traceName } = await this._channel.tracingStartChunk(options, kNoTimeout);
+    await this._startCollectingStacks(traceName, this._isLive);
     return new DisposableStub(() => this.stopChunk());
   }
 
@@ -90,50 +90,48 @@ export class Tracing extends ChannelOwner<channels.TracingChannel> implements ap
     this._stacksId = result?.stacksId;
   }
 
+  @apiCall()
   async stopChunk(options: { path?: string } = {}) {
-    await this._wrapApiCall(async () => {
-      await this._doStopChunk(options.path);
-    });
+    await this._doStopChunk(options.path);
   }
 
+  @apiCall()
   async stop(options: { path?: string } = {}) {
-    await this._wrapApiCall(async () => {
-      const error = await this._doStopChunk(options.path).catch(e => e);
-      await this._channel.tracingStop({}, kNoTimeout);
-      if (error)
-        throw error;
-    });
+    const error = await this._doStopChunk(options.path).catch(e => e);
+    await this._channel.tracingStop({}, kNoTimeout);
+    if (error)
+      throw error;
   }
 
-  async startHar(path: string, options: { content?: 'embed' | 'attach' | 'omit', mode?: 'full' | 'minimal', urlFilter?: string | RegExp, resourcesDir?: string } = {}) {
-    await this._wrapApiCall(async () => {
-      if (this._harId)
-        throw new Error('HAR recording has already been started');
-      if (options.resourcesDir && path.endsWith('.zip'))
-        throw new Error('resourcesDir option is not compatible with a .zip har file');
-      const defaultContent = path.endsWith('.zip') ? 'attach' : 'embed';
-      this._harId = await this._recordIntoHAR(path, null, {
-        url: options.urlFilter,
-        updateContent: options.content ?? defaultContent,
-        updateMode: options.mode ?? 'full',
-        resourcesDir: options.resourcesDir,
-      });
+  @apiCall()
+  async startHar(harPath: string, options: { content?: 'embed' | 'attach' | 'omit', mode?: 'full' | 'minimal', urlFilter?: string | RegExp, resourcesDir?: string } = {}) {
+    if (this._harId)
+      throw new Error('HAR recording has already been started');
+    if (options.resourcesDir && /\.zip$/i.test(harPath))
+      throw new Error('resourcesDir option is not compatible with a .zip har file');
+    const defaultContent = /\.zip$/i.test(harPath) ? 'attach' : 'embed';
+    this._harId = await this._recordIntoHAR(harPath, null, {
+      url: options.urlFilter,
+      updateContent: options.content ?? defaultContent,
+      updateMode: options.mode ?? 'full',
+      resourcesDir: options.resourcesDir,
     });
     return new DisposableStub(() => this.stopHar());
   }
 
+  @apiCall()
   async stopHar() {
-    await this._wrapApiCall(async () => {
-      const harId = this._harId;
-      if (!harId)
-        throw new Error('HAR recording has not been started');
-      this._harId = undefined;
-      await this._exportHAR(harId);
-    });
+    const harId = this._harId;
+    if (!harId)
+      throw new Error('HAR recording has not been started');
+    this._harId = undefined;
+    await this._exportHAR(harId);
   }
 
   async _recordIntoHAR(har: string, page: Page | null, options: { url?: string | RegExp, updateContent?: 'attach' | 'embed' | 'omit', updateMode?: 'minimal' | 'full', resourcesDir?: string } = {}): Promise<string> {
-    const isZip = har.endsWith('.zip');
+    har = path.resolve(har);
+    const resourcesDir = options.resourcesDir ? path.resolve(options.resourcesDir) : undefined;
+    const isZip = /\.zip$/i.test(har);
     const { harId } = await this._channel.harStart({
       page: page?._channel,
       options: {
@@ -143,10 +141,10 @@ export class Tracing extends ChannelOwner<channels.TracingChannel> implements ap
         urlRegexFlags: isRegExp(options.url) ? options.url.flags : undefined,
         mode: options.updateMode ?? 'minimal',
         harPath: isZip ? undefined : har,
-        resourcesDir: options.resourcesDir,
+        resourcesDir,
       },
     }, kNoTimeout);
-    this._harRecorders.set(harId, { path: har, resourcesDir: options.resourcesDir });
+    this._harRecorders.set(harId, { path: har, resourcesDir });
     return harId;
   }
 
@@ -156,7 +154,7 @@ export class Tracing extends ChannelOwner<channels.TracingChannel> implements ap
       return;
     this._harRecorders.delete(harId);
     const isLocal = !this._connection.isRemote();
-    const isZip = harParams.path.endsWith('.zip');
+    const isZip = /\.zip$/i.test(harParams.path);
 
     if (isLocal) {
       const { entries } = await this._channel.harExport({ harId, mode: 'entries' }, kNoTimeout);
@@ -186,10 +184,9 @@ export class Tracing extends ChannelOwner<channels.TracingChannel> implements ap
     await artifact.delete();
   }
 
+  @internal
   async _exportAllHars(): Promise<void> {
-    await this._wrapApiCall(async () => {
-      await Promise.all([...this._harRecorders.keys()].map(harId => this._exportHAR(harId)));
-    }, { internal: true });
+    await Promise.all([...this._harRecorders.keys()].map(harId => this._exportHAR(harId)));
   }
 
   private async _doStopChunk(filePath: string | undefined) {
@@ -223,6 +220,7 @@ export class Tracing extends ChannelOwner<channels.TracingChannel> implements ap
     if (!localUtils)
       throw new Error('Cannot save trace in thin clients');
 
+    filePath = path.resolve(filePath);
     const isLocal = !this._connection.isRemote();
 
     if (isLocal) {

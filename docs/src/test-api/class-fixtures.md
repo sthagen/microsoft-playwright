@@ -37,7 +37,7 @@ test.beforeAll(async ({ browser }) => {
 
 ## property: Fixtures.browserName
 * since: v1.10
-- type: <[BrowserName]<"chromium"|"firefox"|"webkit">>
+- type: "BrowserName" <"chromium"|"firefox"|"webkit">
 
 Name of the browser that runs tests. Defaults to `'chromium'`. Useful to [annotate tests](../test-annotations.md) based on the browser.
 
@@ -141,6 +141,22 @@ test('basic test', async ({ page }) => {
 - type: <[APIRequestContext]>
 
 Isolated [APIRequestContext] instance for each test.
+
+The instance respects configuration options such as [`property: TestOptions.storageState`],
+[`property: TestOptions.extraHTTPHeaders`] and [`property: TestOptions.baseURL`], like the
+[`property: Fixtures.context`] fixture. Cookies from the configured `storageState` are sent with matching requests,
+which can authenticate those requests.
+
+To start the `request` fixture without stored cookies, override `storageState`:
+
+```js
+test.use({ storageState: { cookies: [], origins: [] } });
+```
+
+Alternatively, create a separate [APIRequestContext] with
+`playwright.request.newContext({ storageState: undefined })` to ignore the configured storage state.
+These overrides do not clear authentication headers or HTTP credentials; override
+[`property: TestOptions.extraHTTPHeaders`] or [`property: TestOptions.httpCredentials`] separately if configured.
 
 **Usage**
 

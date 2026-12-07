@@ -35,9 +35,9 @@ test('preprocess sees the filtered corpus, can skip tests, and records the calle
           console.log('%% end ' + test.title + ' status=' + result.status + ' expected=' + test.expectedStatus + ' ann=' + test.annotations.map(a => a.type + ':' + (a.description || '')).join(',') + ' loc=' + loc);
         }
       }
-      module.exports = Reporter;
+      export default Reporter;
     `,
-    'playwright.config.ts': `module.exports = { reporter: './reporter.ts' };`,
+    'playwright.config.ts': `export default { reporter: './reporter.ts' };`,
     'a.test.ts': `
       import { test } from '@playwright/test';
       test('ignored-by-only', async () => {});
@@ -63,9 +63,9 @@ test('preprocess sees the filtered corpus, can skip tests, and records the calle
           console.log('%% plan: ' + suite.allTests().map(t => t.title).join(','));
         }
       }
-      module.exports = Reporter;
+      export default Reporter;
     `,
-    'playwright.config.ts': `module.exports = { reporter: './reporter.ts' };`,
+    'playwright.config.ts': `export default { reporter: './reporter.ts' };`,
     'a.test.ts': `
       import { test } from '@playwright/test';
       test('foo-one', async () => {});
@@ -83,10 +83,10 @@ test('preprocess sees the filtered corpus, can skip tests, and records the calle
           console.log('%% plan projects: ' + suite.suites.map(s => s.title).join(','));
         }
       }
-      module.exports = Reporter;
+      export default Reporter;
     `,
     'playwright.config.ts': `
-      module.exports = {
+      export default {
         reporter: './reporter.ts',
         projects: [{ name: 'one' }, { name: 'two' }],
       };
@@ -120,9 +120,9 @@ test('TestCase.exclude and Suite.exclude remove entries from the run and report'
           console.log('%% ran ' + test.title);
         }
       }
-      module.exports = Reporter;
+      export default Reporter;
     `,
-    'playwright.config.ts': `module.exports = { reporter: './reporter.ts' };`,
+    'playwright.config.ts': `export default { reporter: './reporter.ts' };`,
     'a.test.ts': `
       import { test } from '@playwright/test';
       test('kept', async () => {});
@@ -155,9 +155,9 @@ test('Suite.skip cascades to all descendants', async ({ runInlineTest }) => {
           console.log('%% ' + test.title + ':' + result.status + ':' + test.expectedStatus);
         }
       }
-      module.exports = Reporter;
+      export default Reporter;
     `,
-    'playwright.config.ts': `module.exports = { reporter: './reporter.ts' };`,
+    'playwright.config.ts': `export default { reporter: './reporter.ts' };`,
     'a.test.ts': `
       import { test } from '@playwright/test';
       test.describe('doomed', () => {
@@ -194,7 +194,7 @@ test('TestRun methods throw outside preprocess, and the root suite cannot be exc
           const testCase = suite.allTests()[0];
           const fileSuite = testCase.parent;
           for (const [label, obj] of [['TestCase', testCase], ['Suite', fileSuite]]) {
-            for (const method of ['skip', 'fixme', 'fail', 'exclude']) {
+            for (const method of ['skip', 'fixme', 'fail', 'exclude', ...(label === 'Suite' ? ['mode'] : [])]) {
               try {
                 this.testRun[method](obj);
                 console.log('%% ' + label + '.' + method + ': no-throw');
@@ -205,9 +205,9 @@ test('TestRun methods throw outside preprocess, and the root suite cannot be exc
           }
         }
       }
-      module.exports = Reporter;
+      export default Reporter;
     `,
-    'playwright.config.ts': `module.exports = { reporter: './reporter.ts' };`,
+    'playwright.config.ts': `export default { reporter: './reporter.ts' };`,
     'a.test.ts': `
       import { test } from '@playwright/test';
       test('t', async () => {});
@@ -225,6 +225,7 @@ test('TestRun methods throw outside preprocess, and the root suite cannot be exc
     'Suite.fixme: TestRun.fixme() can only be called from Reporter.preprocess().',
     'Suite.fail: TestRun.fail() can only be called from Reporter.preprocess().',
     'Suite.exclude: TestRun.exclude() can only be called from Reporter.preprocess().',
+    'Suite.mode: TestRun.mode() can only be called from Reporter.preprocess().',
   ]);
 });
 
@@ -242,9 +243,9 @@ test('preprocess throwing aborts the run before onBegin', async ({ runInlineTest
           console.log('%% error: ' + err.message);
         }
       }
-      module.exports = Reporter;
+      export default Reporter;
     `,
-    'playwright.config.ts': `module.exports = { reporter: './reporter.ts' };`,
+    'playwright.config.ts': `export default { reporter: './reporter.ts' };`,
     'a.test.ts': `
       import { test } from '@playwright/test';
       test('one', async () => {});
@@ -272,7 +273,7 @@ test('multiple reporters: preprocess called in order, annotations accumulate, ex
           console.log('%% first onTestEnd: ' + test.expectedStatus + ' ann=' + test.annotations.map(a => a.type).join(','));
         }
       }
-      module.exports = R;
+      export default R;
     `,
     'second.ts': `
       class R {
@@ -281,9 +282,9 @@ test('multiple reporters: preprocess called in order, annotations accumulate, ex
           testRun.skip(suite.allTests()[0], 'second reason');
         }
       }
-      module.exports = R;
+      export default R;
     `,
-    'playwright.config.ts': `module.exports = { reporter: [['./first.ts'], ['./second.ts']] };`,
+    'playwright.config.ts': `export default { reporter: [['./first.ts'], ['./second.ts']] };`,
     'a.test.ts': `
       import { test } from '@playwright/test';
       test('kept', async () => {});
@@ -308,7 +309,7 @@ test('multiple reporters: a later reporter observes an earlier reporter Suite.sk
           testRun.skip(suite.allTests()[0].parent, 'first reason');
         }
       }
-      module.exports = R;
+      export default R;
     `,
     'second.ts': `
       class R {
@@ -317,9 +318,9 @@ test('multiple reporters: a later reporter observes an earlier reporter Suite.sk
           console.log('%% second sees skipped: ' + skipped.join(','));
         }
       }
-      module.exports = R;
+      export default R;
     `,
-    'playwright.config.ts': `module.exports = { reporter: [['./first.ts'], ['./second.ts']] };`,
+    'playwright.config.ts': `export default { reporter: [['./first.ts'], ['./second.ts']] };`,
     'a.test.ts': `
       import { test } from '@playwright/test';
       test.describe('group', () => {
@@ -351,9 +352,9 @@ test('skipSharding disables the built-in shard filter; preprocess sees the full 
           console.log('%% begin: ' + suite.allTests().map(t => t.title).join(','));
         }
       }
-      module.exports = R;
+      export default R;
     `,
-    'playwright.config.ts': `module.exports = { reporter: './reporter.ts', shard: { current: 1, total: 2 } };`,
+    'playwright.config.ts': `export default { reporter: './reporter.ts', shard: { current: 1, total: 2 } };`,
     'a.test.ts': `
       import { test } from '@playwright/test';
       for (let i = 0; i < 4; i++)
@@ -379,9 +380,9 @@ test('custom sharding may produce an empty shard', async ({ runInlineTest }) => 
             testRun.exclude(t);
         }
       }
-      module.exports = R;
+      export default R;
     `,
-    'playwright.config.ts': `module.exports = { reporter: './reporter.ts', shard: { current: 2, total: 2 } };`,
+    'playwright.config.ts': `export default { reporter: './reporter.ts', shard: { current: 2, total: 2 } };`,
     'a.test.ts': `
       import { test } from '@playwright/test';
       test('t0', async () => {});
@@ -400,13 +401,13 @@ test('multiple reporters declaring custom sharding throws', async ({ runInlineTe
         preprocess({ testRun }) { testRun.skipSharding(); }
         onError(err) { console.log('%% error: ' + err.message); }
       }
-      module.exports = A;
+      export default A;
     `,
     'reporter-b.ts': `
       class B { preprocess({ testRun }) { testRun.skipSharding(); } }
-      module.exports = B;
+      export default B;
     `,
-    'playwright.config.ts': `module.exports = { reporter: [['./reporter-a.ts'], ['./reporter-b.ts']] };`,
+    'playwright.config.ts': `export default { reporter: [['./reporter-a.ts'], ['./reporter-b.ts']] };`,
     'a.test.ts': `
       import { test } from '@playwright/test';
       test('t', async () => {});
@@ -436,6 +437,8 @@ test('plan.suite exposes setup/teardown dependency projects but they are read-on
             }
           }
           const setupProject = suite.suites.find(s => s.title === 'setup');
+          console.log('%% setup mode: ' + testRun.mode(setupProject));
+          console.log('%% teardown mode: ' + testRun.mode(suite.suites.find(s => s.title === 'teardown')));
           try {
             testRun.exclude(setupProject);
             console.log('%% dep-suite-exclude: no-throw');
@@ -457,10 +460,10 @@ test('plan.suite exposes setup/teardown dependency projects but they are read-on
           console.log('%% ran ' + test.parent.project().name + '/' + test.title);
         }
       }
-      module.exports = Reporter;
+      export default Reporter;
     `,
     'playwright.config.ts': `
-      module.exports = {
+      export default {
         reporter: './reporter.ts',
         projects: [
           { name: 'setup', testMatch: /a\\.setup\\.ts/, teardown: 'teardown' },
@@ -491,6 +494,8 @@ test('plan.suite exposes setup/teardown dependency projects but they are read-on
     'dep-fixme: TestRun.fixme() cannot be called on a setup or teardown project test; these always run in full.',
     'dep-fail: TestRun.fail() cannot be called on a setup or teardown project test; these always run in full.',
     'dep-exclude: TestRun.exclude() cannot be called on a setup or teardown project test; these always run in full.',
+    'setup mode: default',
+    'teardown mode: default',
     'dep-suite-exclude: TestRun.exclude() cannot be called on a setup or teardown project; these always run in full.',
     'same test objects: true',
     'dep-after-preprocess: TestRun.skip() can only be called from Reporter.preprocess().',
@@ -512,10 +517,10 @@ test('plan.suite temporarily exposes dependencies without changing final project
           console.log('%% ran ' + test.parent.project().name + '/' + test.title);
         }
       }
-      module.exports = Reporter;
+      export default Reporter;
     `,
     'playwright.config.ts': `
-      module.exports = {
+      export default {
         reporter: './reporter.ts',
         projects: [
           { name: 'setup', testMatch: /setup\\.spec\\.ts/ },
@@ -547,18 +552,29 @@ test('plan.suite temporarily exposes dependencies without changing final project
   ]);
 });
 
-test('serial suites expose a serial annotation for custom sharding', async ({ runInlineTest }) => {
+test('suite modes and serial annotations are available for custom sharding', { annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright/issues/43602' } }, async ({ runInlineTest }) => {
   const result = await runInlineTest({
     'reporter.ts': `
       class Reporter {
-        async preprocess({ suite }) {
+        async preprocess({ suite, testRun }) {
+          console.log('%% root:' + testRun.mode(suite));
+          for (const project of suite.suites) {
+            console.log('%% project ' + project.title + ':' + testRun.mode(project));
+            console.log('%% file ' + project.title + ':' + testRun.mode(project.suites[0]));
+          }
           for (const t of suite.allTests())
-            console.log('%% ' + t.title + ':' + t.annotations.filter(a => a.type === 'serial').length);
+            console.log('%% ' + t.parent.project().name + '/' + t.title + ':' + t.annotations.filter(a => a.type === 'serial').length + ':' + testRun.mode(t.parent));
         }
       }
-      module.exports = Reporter;
+      export default Reporter;
     `,
-    'playwright.config.ts': `module.exports = { reporter: './reporter.ts' };`,
+    'playwright.config.ts': `
+      export default {
+        reporter: './reporter.ts',
+        fullyParallel: true,
+        projects: [{ name: 'parallel' }, { name: 'default', fullyParallel: false }],
+      };
+    `,
     'a.test.ts': `
       import { test } from '@playwright/test';
       test('plain', async () => {});
@@ -570,17 +586,43 @@ test('serial suites expose a serial annotation for custom sharding', async ({ ru
         test('configure', async () => {});
       });
       test.describe.serial('outer', () => {
+        test.describe('inherited serial', () => {
+          test('inherited-serial', async () => {});
+        });
         test.describe.serial('inner', () => {
           test('nested', async () => {});
+        });
+      });
+      test.describe.parallel('parallel', () => {
+        test.describe('inherited parallel', () => {
+          test('inherited-parallel', async () => {});
+        });
+        test.describe('default', () => {
+          test.describe.configure({ mode: 'default' });
+          test('default-one', async () => {});
+          test.describe('inherited default', () => {
+            test('default-two', async () => {});
+          });
         });
       });
     `,
   }, { reporter: '', workers: 1 });
   expect(result.exitCode).toBe(0);
   expect(result.outputLines).toEqual([
-    'plain:0',
-    'serial:1',
-    'configure:1',
-    'nested:2',
+    'root:default',
+    'project parallel:parallel',
+    'file parallel:parallel',
+    'project default:default',
+    'file default:default',
+    ...['parallel', 'default'].flatMap(project => [
+      project + '/plain:0:' + project,
+      project + '/serial:1:serial',
+      project + '/configure:1:serial',
+      project + '/inherited-serial:1:serial',
+      project + '/nested:2:serial',
+      project + '/inherited-parallel:0:parallel',
+      project + '/default-one:0:default',
+      project + '/default-two:0:default',
+    ]),
   ]);
 });

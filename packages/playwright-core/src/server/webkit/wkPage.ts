@@ -109,7 +109,7 @@ export class WKPage implements PageDelegate {
     });
     // Avoid unhandled rejection on disconnect in the middle of initialization.
     this._firstNonInitialNavigationCommittedPromise.catch(() => {});
-    if (opener && !browserContext._options.noDefaultViewport && opener._nextWindowOpenPopupFeatures) {
+    if (opener && browserContext._options.viewportMode !== 'none' && opener._nextWindowOpenPopupFeatures) {
       const viewportSize = helper.getViewportSizeFromWindowFeatures(opener._nextWindowOpenPopupFeatures);
       opener._nextWindowOpenPopupFeatures = undefined;
       if (viewportSize)
@@ -200,7 +200,8 @@ export class WKPage implements PageDelegate {
     const bootstrapScript = this._calculateBootstrapScript();
     if (bootstrapScript.length)
       promises.push(session.send('Page.setBootstrapScript', { source: bootstrapScript }));
-    this._page.frames().map(frame => frame.evaluateExpression(nullProgress, bootstrapScript).catch(e => {}));
+    for (const frame of this._page.frames())
+      void frame.evaluateExpression(nullProgress, bootstrapScript).catch(e => {});
     if (contextOptions.bypassCSP)
       promises.push(session.send('Page.setBypassCSP', { enabled: true }));
     const emulatedSize = this._page.emulatedSize();
@@ -250,13 +251,17 @@ export class WKPage implements PageDelegate {
     this._setSession(newSession);
   }
 
+  private _discardProvisionalPage() {
+    const provisionalPage = this._provisionalPage!;
+    this._provisionalPage = null;
+    provisionalPage._session.dispose();
+    provisionalPage.dispose();
+  }
+
   private _onTargetDestroyed(event: Protocol.Target.targetDestroyedPayload) {
     const { targetId, crashed } = event;
     if (this._provisionalPage && this._provisionalPage._session.sessionId === targetId) {
-      this._maybeCancelCoopNavigationRequest(this._provisionalPage);
-      this._provisionalPage._session.dispose();
-      this._provisionalPage.dispose();
-      this._provisionalPage = null;
+      this._discardProvisionalPage();
     } else if (this._session.sessionId === targetId) {
       this._session.dispose();
       eventsHelper.removeEventListeners(this._sessionListeners);
@@ -299,7 +304,11 @@ export class WKPage implements PageDelegate {
     let errorText = event.error;
     if (errorText.includes('cancelled'))
       errorText += '; maybe frame was detached?';
+    const pendingDocument = this._page.mainFrame().pendingDocument();
+    const navigationRequest = pendingDocument?.documentId === event.loaderId ? pendingDocument.request : undefined;
     this._page.frameManager.frameAbortedNavigation(this._page.mainFrame()._id, errorText, event.loaderId);
+    if (navigationRequest)
+      this._cancelPendingNavigationRequestIfNeeded(navigationRequest);
   }
 
   handleWindowOpen(event: Protocol.Playwright.windowOpenPayload) {
@@ -341,7 +350,7 @@ export class WKPage implements PageDelegate {
       }
 
       if (targetInfo.isPaused)
-        this._pageProxySession.sendMayFail('Target.resume', { targetId: targetInfo.targetId });
+        void this._pageProxySession.sendMayFail('Target.resume', { targetId: targetInfo.targetId });
       if ((pageOrError instanceof Page) && this._page.mainFrame().url() === '') {
         try {
           // Initial empty page has an empty url. We should wait until the first real url has been loaded,
@@ -352,14 +361,16 @@ export class WKPage implements PageDelegate {
           pageOrError = e;
         }
       }
-      this._page.reportAsNew(this._opener?._page, pageOrError instanceof Page ? undefined : pageOrError);
+      void this._page.reportAsNew(this._opener?._page, pageOrError instanceof Page ? undefined : pageOrError);
     } else {
       assert(targetInfo.isProvisional);
-      assert(!this._provisionalPage);
+      // WebKit may create a new provisional target before destroying the one it replaces.
+      if (this._provisionalPage)
+        this._discardProvisionalPage();
       this._provisionalPage = new WKProvisionalPage(session, this);
       if (targetInfo.isPaused) {
-        this._provisionalPage.initializationPromise.then(() => {
-          this._pageProxySession.sendMayFail('Target.resume', { targetId: targetInfo.targetId });
+        void this._provisionalPage.initializationPromise.then(() => {
+          void this._pageProxySession.sendMayFail('Target.resume', { targetId: targetInfo.targetId });
         });
       }
     }
@@ -717,8 +728,18 @@ export class WKPage implements PageDelegate {
   async _updateViewport(): Promise<void> {
     const options = this._browserContext._options;
     const emulatedSize = this._page.emulatedSize();
-    if (!emulatedSize)
+    if (!emulatedSize) {
+      if (options.viewportMode === 'maximized') {
+        await this._pageProxySession.send('Emulation.clearDeviceMetricsOverride');
+        await Promise.all([
+          this._browserContext._browser._browserSession.send('Playwright.maximizeWindow', {
+            pageProxyId: this._pageProxySession.sessionId,
+          }),
+          this._session.send('Page.setScreenSizeOverride', {}),
+        ]);
+      }
       return;
+    }
     const viewportSize = emulatedSize.viewport;
     const screenSize = emulatedSize.screen;
     const promises: Promise<any>[] = [
@@ -760,7 +781,7 @@ export class WKPage implements PageDelegate {
 
   async updateHttpCredentials() {
     const credentials = (this._browserContext._options.httpCredentials || []).map(c => ({ username: c.username, password: c.password, origin: c.origin }));
-    await this._pageProxySession.send('Emulation.setAuthCredentials', { credentials });
+    await this._pageProxySession.send('Emulation.setAuthCredentials', { credentials, proxyCredentials: this._browserContext.proxyCredentials() });
   }
 
   async updateFileChooserInterception() {
@@ -822,16 +843,19 @@ export class WKPage implements PageDelegate {
        * We polyfill the subset that's used for feature detection, so that login flows that'd work in Safari don't crash with "PublicKeyCredential is not defined" in CI.
        * https://developer.mozilla.org/en-US/docs/Web/API/PublicKeyCredential
        */
-      window.PublicKeyCredential ??= {
-        async getClientCapabilities() {
+      window.PublicKeyCredential ??= class PublicKeyCredential {
+        constructor() {
+          throw new TypeError('Illegal constructor');
+        }
+        static async getClientCapabilities() {
           return {};
-        },
-        async isConditionalMediationAvailable() {
+        }
+        static async isConditionalMediationAvailable() {
           return false;
-        },
-        async isUserVerifyingPlatformAuthenticatorAvailable() {
+        }
+        static async isUserVerifyingPlatformAuthenticatorAvailable() {
           return false;
-        },
+        }
       } as any;
     }
     return `(${polyfill.toString()})();`;
@@ -952,7 +976,7 @@ export class WKPage implements PageDelegate {
   }
 
   stopScreencast() {
-    this._pageProxySession.sendMayFail('Screencast.stopScreencast');
+    void this._pageProxySession.sendMayFail('Screencast.stopScreencast');
   }
 
   private _onScreencastFrame(event: Protocol.Screencast.screencastFramePayload) {
@@ -967,12 +991,12 @@ export class WKPage implements PageDelegate {
       viewportWidth: event.deviceWidth,
       viewportHeight: event.deviceHeight,
     }).then(() => {
-      this._pageProxySession.sendMayFail('Screencast.screencastFrameAck', { generation });
+      void this._pageProxySession.sendMayFail('Screencast.screencastFrameAck', { generation });
     });
   }
 
   rafCountForStablePosition(): number {
-    return process.platform === 'win32' ? 5 : 1;
+    return process.env.PLAYWRIGHT_WEBKIT_RAF_COUNT_FIX ? 5 : 1;
   }
 
   async getContentQuads(handle: dom.ElementHandle): Promise<types.Quad[] | null> {
@@ -1030,20 +1054,18 @@ export class WKPage implements PageDelegate {
     return createHandle(context, result.object) as dom.ElementHandle;
   }
 
-  private _maybeCancelCoopNavigationRequest(provisionalPage: WKProvisionalPage) {
-    const navigationRequest = provisionalPage.coopNavigationRequest();
-    for (const [requestId, request] of this._requestIdToRequest) {
-      if (request.request === navigationRequest) {
-        // Make sure the request completes if the provisional navigation is canceled.
-        this._onLoadingFailed(provisionalPage._session, {
-          requestId: requestId,
-          errorText: 'Provisional navigation canceled.',
-          timestamp: request._timestamp,
-          canceled: true,
-        });
-        return;
-      }
-    }
+  // WebKit does not report the request of a canceled provisional navigation as failed.
+  private _cancelPendingNavigationRequestIfNeeded(navigationRequest: network.Request) {
+    const entry = [...this._requestIdToRequest].find(([, request]) => request.request === navigationRequest);
+    if (!entry)
+      return;
+    const [requestId, request] = entry;
+    this._onLoadingFailed(request.session(), {
+      requestId,
+      errorText: 'Provisional navigation canceled.',
+      timestamp: request._timestamp,
+      canceled: true,
+    });
   }
 
   _adoptRequestFromNewProcess(navigationRequest: network.Request, newSession: WKSession, newRequestId: string) {
@@ -1120,7 +1142,7 @@ export class WKPage implements PageDelegate {
     if (!requestWillBeSentEvent) {
       // Intercepted, although we do not intend to allow interception.
       // Just continue.
-      session.sendMayFail('Network.interceptWithRequest', { requestId: event.requestId });
+      void session.sendMayFail('Network.interceptWithRequest', { requestId: event.requestId });
       return;
     }
     this._requestIdToRequestWillBeSentEvent.delete(event.requestId);

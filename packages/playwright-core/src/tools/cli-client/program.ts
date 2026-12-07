@@ -14,13 +14,13 @@
  * limitations under the License.
  */
 
-import { execSync, spawn } from 'child_process';
+import { execFileSync, execSync, spawn } from 'child_process';
 
 import crypto from 'crypto';
 import os from 'os';
 import path from 'path';
 
-import { isKnownChannel, listChannelSessions } from './channelSessions';
+import { attachTargetChannel, listChannelSessions } from './channelSessions';
 import { JsonOutput, TextOutput } from './output';
 import { clientKey, createClientInfo, explicitSessionName, Registry, resolveSessionName } from './registry';
 import { Session } from './session';
@@ -46,6 +46,9 @@ type AttachOptions = {
   cdp?: string;
   endpoint?: string;
   extension?: boolean | string;
+  'profile-dir-name'?: string;
+  'session-color'?: string;
+  'tab-group'?: boolean;
 };
 
 type OpenOptions = {
@@ -73,11 +76,8 @@ const booleanOptions: (keyof (GlobalOptions & OpenOptions & AttachOptions & { al
   'version',
 ];
 
-export async function program(options?: { embedderVersion?: string}) {
-  const clientInfo = createClientInfo();
+export function parseArgs(argv: string[]): MinimistArgs {
   const help = require(libPath('tools', 'cli-client', 'help.json'));
-
-  const argv = process.argv.slice(2);
   const boolean = [...help.booleanOptions, ...booleanOptions];
   const args: MinimistArgs = minimist(argv, { boolean, string: ['_'] });
   // Normalize -s alias to --session
@@ -90,6 +90,13 @@ export async function program(options?: { embedderVersion?: string}) {
     args.global = true;
     delete args.g;
   }
+  return args;
+}
+
+export async function program(options?: { args?: MinimistArgs, embedderVersion?: string }) {
+  const clientInfo = createClientInfo();
+  const help = require(libPath('tools', 'cli-client', 'help.json'));
+  const args = options?.args ?? parseArgs(process.argv.slice(2));
 
   const output: Output = args.json ? new JsonOutput() : new TextOutput();
   const commandName = args._?.[0];
@@ -176,13 +183,17 @@ export async function program(options?: { embedderVersion?: string}) {
         args.extension = true;
       }
 
-      const cdpChannel = typeof args.cdp === 'string' && isKnownChannel(args.cdp) ? args.cdp : undefined;
+      const cdpChannel = typeof args.cdp === 'string' ? attachTargetChannel(args.cdp) : undefined;
       const targetName = attachTarget ?? cdpChannel ?? extensionChannel ?? args.endpoint as string ?? args.cdp as string;
       if (!targetName)
         output.errorAttachNoTarget();
       const attachSessionName = explicitSessionName(args.session as string) ?? attachTarget ?? cdpChannel ?? extensionChannel ?? sessionName;
       args.session = attachSessionName;
-      const { pid } = await startSession(attachSessionName, registry, clientInfo, args, 'attach');
+      const { pid } = await startSession(attachSessionName, registry, clientInfo, args, 'attach').catch(async (e: Error) => {
+        if (!cdpChannel && !args.extension)
+          throw e;
+        return output.errorAttachToChannel(e.message, await listChannelSessions());
+      });
       const newEntry = await registry.loadEntry(clientInfo, attachSessionName);
       const toolText = await runInSessionOrStop(newEntry, clientInfo, { _: ['snapshot'], filename: '<auto>' }, output);
       output.attach(attachSessionName, pid, targetName, toolText);
@@ -198,7 +209,7 @@ export async function program(options?: { embedderVersion?: string}) {
       const detachEntry = registry.entry(clientInfo, sessionName);
       if (detachEntry && !detachEntry.config.attached)
         output.errorDetachNotAttached(sessionName);
-      const { wasOpen } = detachEntry ? await new Session(detachEntry).stop() : { wasOpen: false };
+      const { wasOpen } = detachEntry ? await new Session(detachEntry).stop({ closeTabs: !!args['close-tabs'] }) : { wasOpen: false };
       output.detach(sessionName, wasOpen);
       return;
     }
@@ -363,17 +374,19 @@ async function killAllDaemons(): Promise<number[]> {
 
   try {
     if (platform === 'win32') {
-      const clauses = [`(${daemonProcessPatterns.map(p => `$_.CommandLine -like '*${p}*'`).join(' -or ')})`];
+      const clauses = [
+        '$_.ProcessId -ne $PID',
+        `(${daemonProcessPatterns.map(p => `$_.CommandLine -like '*${p}*'`).join(' -or ')})`,
+      ];
       if (pidFilter)
         clauses.push(`(${[...pidFilter].map(p => `$_.ProcessId -eq ${p}`).join(' -or ')})`);
       const whereClause = clauses.join(' -and ');
-      const result = execSync(
-          `powershell -NoProfile -NonInteractive -Command `
-          + `"Get-CimInstance Win32_Process `
+      const result = execFileSync('powershell', [
+        '-NoProfile', '-NonInteractive', '-Command',
+        `Get-CimInstance Win32_Process `
           + `| Where-Object { ${whereClause} } `
-          + `| ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; $_.ProcessId }"`,
-          { encoding: 'utf-8' }
-      );
+          + `| ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; $_.ProcessId }`,
+      ], { encoding: 'utf-8' });
       const pids = result.split('\n')
           .map(line => line.trim())
           .filter(line => /^\d+$/.test(line));

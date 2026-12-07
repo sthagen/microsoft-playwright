@@ -25,7 +25,7 @@ test.skip(({ mode }) => mode !== 'default', 'screencast is not available in remo
 test.skip(({ video }) => video === 'on', 'conflicts with built-in video recording');
 test.slow();
 
-test('screencast.start delivers frames via onFrame callback', async ({ browser, server, trace, browserName, isMac, headless }) => {
+test('SC-001 screencast.start delivers frames via onFrame callback', async ({ browser, server, trace, browserName, isMac, headless }) => {
   test.skip(trace === 'on', 'trace=on has different screencast image configuration');
   test.fixme(browserName === 'firefox' && isMac && !headless, 'wrong frame size in headed Firefox on Mac');
 
@@ -45,16 +45,17 @@ test('screencast.start delivers frames via onFrame callback', async ({ browser, 
     // Each frame must be a valid JPEG (starts with FF D8)
     expect(frame[0]).toBe(0xff);
     expect(frame[1]).toBe(0xd8);
-    const { width, height } = jpegDimensions(frame);
-    // Frame should be scaled down to fit the maximum size.
-    expect(width).toBe(500);
-    expect(height).toBe(200);
   }
+  // Chromium scales the first frame against the window size it had before the viewport
+  // was applied, so only the last frame is reliably scaled down to fit the maximum size.
+  const { width, height } = jpegDimensions(frames[frames.length - 1]);
+  expect(width).toBe(500);
+  expect(height).toBe(200);
 
   await context.close();
 });
 
-test('applies backpressure while async onFrame callback is pending', async ({ browser, server, trace }) => {
+test('SC-002 applies backpressure while async onFrame callback is pending', async ({ browser, server, trace }) => {
   test.skip(trace === 'on', 'trace recording acknowledges screencast frames independently');
 
   const context = await browser.newContext({ viewport: { width: 500, height: 400 } });
@@ -102,7 +103,7 @@ test('applies backpressure while async onFrame callback is pending', async ({ br
   await context.close();
 });
 
-test('onFrame receives viewport size', async ({ browser, server, trace, browserName, isMac, headless }) => {
+test('SC-003 onFrame receives viewport size', async ({ browser, server, trace, browserName, isMac, headless }) => {
   test.skip(trace === 'on', 'trace=on has different screencast image configuration');
   test.fixme(browserName === 'firefox' && isMac && !headless, 'wrong frame size in headed Firefox on Mac');
 
@@ -128,7 +129,7 @@ test('onFrame receives viewport size', async ({ browser, server, trace, browserN
   await context.close();
 });
 
-test('start throws if screencast is already started', async ({ browser }) => {
+test('SC-004 start throws if screencast is already started', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 500, height: 400 } });
   const page = await context.newPage();
 
@@ -139,7 +140,7 @@ test('start throws if screencast is already started', async ({ browser }) => {
   await context.close();
 });
 
-test('start allows restart with different options after stop', async ({ browser, trace }) => {
+test('SC-005 start allows restart with different options after stop', async ({ browser, trace }) => {
   test.skip(trace === 'on', 'trace=on enables screencast with different options');
 
   const context = await browser.newContext({ viewport: { width: 500, height: 400 } });
@@ -153,7 +154,7 @@ test('start allows restart with different options after stop', async ({ browser,
   await context.close();
 });
 
-test('start returns a disposable that stops screencast', async ({ browser, server, trace }) => {
+test('SC-006 start returns a disposable that stops screencast', async ({ browser, server, trace }) => {
   test.skip(trace === 'on', 'trace=on has different screencast image configuration');
   const context = await browser.newContext({ viewport: { width: 500, height: 400 } });
   const page = await context.newPage();
@@ -176,7 +177,7 @@ test('start returns a disposable that stops screencast', async ({ browser, serve
   await context.close();
 });
 
-test('start/stop twice without path creates two files in artifactsDir', async ({ browserType }, testInfo) => {
+test('SC-007 start/stop twice without path creates two files in artifactsDir', async ({ browserType }, testInfo) => {
   test.slow();
   const artifactsDir = testInfo.outputPath('artifacts');
   const browser = await browserType.launch({ artifactsDir });
@@ -201,7 +202,7 @@ test('start/stop twice without path creates two files in artifactsDir', async ({
   await browser.close();
 });
 
-test('start should work when recordVideo is set', async ({ browser }, testInfo) => {
+test('SC-008 start should work when recordVideo is set', async ({ browser }, testInfo) => {
   test.slow();
 
   const autoDir = testInfo.outputPath('auto');
@@ -225,7 +226,7 @@ test('start should work when recordVideo is set', async ({ browser }, testInfo) 
   expect(videoFiles2).toHaveLength(1);
 });
 
-test('start should record video with the requested fps', async ({ browser }, testInfo) => {
+test('SC-009 start should record video with the requested fps', async ({ browser }, testInfo) => {
   const context = await browser.newContext();
   const page = await context.newPage();
   const videoPath = testInfo.outputPath('video.webm');
@@ -236,19 +237,19 @@ test('start should record video with the requested fps', async ({ browser }, tes
   await context.close();
 });
 
-test('start should throw on invalid fps', async ({ page }, testInfo) => {
+test('SC-010 start should throw on invalid fps', async ({ page }, testInfo) => {
   const error = await page.screencast.start({ path: testInfo.outputPath('video.webm'), fps: -1 }).catch(e => e);
   expect(error.message).toContain('"fps" must be a positive number, got -1');
 });
 
-test('start should fail when another recording is in progress', async ({ page, trace }, testInfo) => {
+test('SC-011 start should fail when another recording is in progress', async ({ page, trace }, testInfo) => {
   test.skip(trace === 'on', 'trace=on has different screencast image configuration');
   await page.screencast.start({ path: testInfo.outputPath('video.webm') });
   const error = await page.screencast.start({ path: testInfo.outputPath('video2.webm') }).catch(e => e);
   expect(error.message).toContain('Screencast is already started');
 });
 
-test('stop should not fail when no recording is in progress', async ({ browser }) => {
+test('SC-012 stop should not fail when no recording is in progress', async ({ browser }) => {
   const context = await browser.newContext();
   const page = await context.newPage();
   // stop() is a no-op when screencast is not started.
@@ -256,7 +257,7 @@ test('stop should not fail when no recording is in progress', async ({ browser }
   await context.close();
 });
 
-test('start should finish when page is closed', async ({ browser }, testInfo) => {
+test('SC-013 start should finish when page is closed', async ({ browser }, testInfo) => {
   const context = await browser.newContext();
   const page = await context.newPage();
   const videoPath = testInfo.outputPath('video.webm');
@@ -269,7 +270,7 @@ test('start should finish when page is closed', async ({ browser }, testInfo) =>
   await context.close();
 });
 
-test('empty video', async ({ browser }, testInfo) => {
+test('SC-014 empty video', async ({ browser }, testInfo) => {
   const size = { width: 800, height: 800 };
   const context = await browser.newContext({ viewport: size });
   const page = await context.newPage();
@@ -280,7 +281,7 @@ test('empty video', async ({ browser }, testInfo) => {
   expectFrames(videoPath, size, isAlmostWhite);
 });
 
-test('start dispose stops recording', async ({ browser }, testInfo) => {
+test('SC-015 start dispose stops recording', async ({ browser }, testInfo) => {
   test.slow();
   const size = { width: 800, height: 800 };
   const context = await browser.newContext({ viewport: size });
@@ -292,6 +293,87 @@ test('start dispose stops recording', async ({ browser }, testInfo) => {
   await disposable.dispose();
   expectRedFrames(videoPath, size);
   await context.close();
+});
+
+test('SC-040 start should record a page opened in the background', async ({ browser, browserName, isBidi }, testInfo) => {
+  test.fixme(browserName === 'firefox' && !isBidi, 'Firefox records the selected tab, see https://github.com/microsoft/playwright-browsers/issues/2779');
+  const size = { width: 800, height: 800 };
+  const context = await browser.newContext({ viewport: size });
+  await context.newPage();
+  const page = await context.newPage({ background: true });
+  const videoPath = testInfo.outputPath('background-video.webm');
+  await page.screencast.start({ path: videoPath, size });
+  await page.evaluate(() => document.body.style.backgroundColor = 'red');
+  await ensureSomeFrames(page);
+  await page.screencast.stop();
+  expectRedFrames(videoPath, size);
+  await context.close();
+});
+
+test('SC-039 start should record mp4 video in Chromium', {
+  annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright/issues/43999' },
+}, async ({ browser, browserType, browserName, isBidi }, testInfo) => {
+  const context = await browser.newContext({ viewport: { width: 1000, height: 400 } });
+  const page = await context.newPage();
+  const videoPath = testInfo.outputPath('video.mp4');
+  if (browserName !== 'chromium' || isBidi) {
+    const error = await page.screencast.start({ path: videoPath }).catch(e => e);
+    expect(error.message).toContain('Recording mp4 video is not supported in this browser');
+    // The failed start does not block the next one.
+    await page.screencast.start({ path: testInfo.outputPath('video.webm') });
+    await page.screencast.stop();
+    await context.close();
+    return;
+  }
+
+  // Frames are delivered together with the mp4 recording.
+  const frames: Buffer[] = [];
+  await page.screencast.start({ path: videoPath, size: { width: 500, height: 400 }, onFrame: ({ data }) => frames.push(data) });
+  await page.evaluate(() => document.body.style.backgroundColor = 'red');
+  await ensureSomeFrames(page);
+  await page.screencast.stop();
+  expect(frames.length).toBeGreaterThan(0);
+
+  const data = fs.readFileSync(videoPath);
+  expect(data.includes('av01')).toBe(true);
+  const video = await page.evaluate(async base64 => {
+    const video = document.createElement('video');
+    video.src = 'data:video/mp4;base64,' + base64;
+    await new Promise((resolve, reject) => {
+      video.onloadedmetadata = resolve;
+      video.onerror = () => reject(new Error('Failed to load the video'));
+    });
+    return { width: video.videoWidth, height: video.videoHeight, duration: video.duration };
+  }, data.toString('base64'));
+  expect(video.width).toBe(500);
+  expect(video.height).toBe(200);
+  expect(video.duration).toBeGreaterThan(0);
+
+  // The second recording works after the first one is stopped.
+  const videoPath2 = testInfo.outputPath('video2.mp4');
+  await page.screencast.start({ path: videoPath2 });
+  await page.screencast.stop();
+  expect(fs.readFileSync(videoPath2).includes('av01')).toBe(true);
+
+  await context.close();
+
+  // Page close and context close save a recording that was not stopped. As with WebM,
+  // the video stays in artifactsDir, it is not copied to the path.
+  const artifactsDir = testInfo.outputPath('artifacts');
+  const browser2 = await browserType.launch({ artifactsDir });
+  const context2 = await browser2.newContext();
+  const page1 = await context2.newPage();
+  const page2 = await context2.newPage();
+  // Read artifactsDir only when no recording runs. The file of a running recording
+  // is open for writing, and it gets the video data before the recording stops.
+  const savedVideos = () => fs.readdirSync(artifactsDir).filter(f => fs.readFileSync(path.join(artifactsDir, f)).includes('av01'));
+  await page1.screencast.start({ path: testInfo.outputPath('video3.mp4') });
+  await page1.close();
+  expect(savedVideos()).toHaveLength(1);
+  await page2.screencast.start({ path: testInfo.outputPath('video4.mp4') });
+  await context2.close();
+  expect(savedVideos()).toHaveLength(2);
+  await browser2.close();
 });
 
 type Pixel = { r: number, g: number, b: number, alpha: number };

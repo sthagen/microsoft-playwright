@@ -21,19 +21,37 @@ import { test, expect } from '@playwright/test';
 
 const { ManualPromise } = iso;
 
-test('should not throw with ignoreErrors', async () => {
+test('EE-032 should not throw with ignoreErrors', {
+  annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright/issues/44430' },
+}, async () => {
   const ee = new EventEmitter();
+  const errors: Error[] = [];
+  ee.on('error', error => errors.push(error));
   const releaseHandler = new ManualPromise();
   ee.on('console', async () => {
     await releaseHandler;
     throw new Error('Error in console handler');
   });
+  ee.on('other', async () => {
+    await releaseHandler;
+    throw new Error('Error in other handler');
+  });
   ee.emit('console');
+  ee.emit('other');
   await ee.removeAllListeners('console', { behavior: 'ignoreErrors' });
+  ee.on('console', async () => {
+    await releaseHandler;
+    throw new Error('Error in new console handler');
+  });
+  ee.emit('console');
   releaseHandler.resolve();
+  await expect.poll(() => errors.map(error => error.message)).toEqual([
+    'Error in other handler',
+    'Error in new console handler',
+  ]);
 });
 
-test('should wait', async () => {
+test('EE-033 should wait', async () => {
   const ee = new EventEmitter();
   const releaseHandler = new ManualPromise();
   let value = 0;
@@ -48,7 +66,7 @@ test('should wait', async () => {
   expect(value).toBe(42);
 });
 
-test('should wait all', async () => {
+test('EE-034 should wait all', async () => {
   const ee = new EventEmitter();
   const releaseHandler = new ManualPromise();
   const values = [];
@@ -68,8 +86,9 @@ test('should wait all', async () => {
   expect(values).toEqual([42, 43]);
 });
 
-test('wait should throw', async () => {
+test('EE-035 wait should throw', async () => {
   const ee = new EventEmitter();
+  ee.on('error', () => { throw new Error('Should return listener errors to the caller'); });
   const releaseHandler = new ManualPromise();
   ee.on('console', async () => {
     await releaseHandler;

@@ -22,13 +22,18 @@ import { spawn } from 'child_process';
 import { test as base, expect } from '../mcp/fixtures';
 import { kTargetClosedErrorMessage } from '../config/errors';
 
-import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import type { BrowserContext, Page } from 'playwright';
-import type { StartClient } from '../mcp/fixtures';
+import type { Browser, BrowserContext, Page } from 'playwright';
 
 export type BrowserWithExtension = {
   userDataDir: string;
-  launch: (mode?: 'disable-extension') => Promise<BrowserContext>;
+  // Makes the relay start the Chrome stub in place of the Chrome executable.
+  chromeStubEnv: Record<string, string>;
+  launched: boolean;
+  launch: (mode?: 'disable-extension', additionalExtensions?: string[]) => Promise<BrowserContext>;
+  // Connects to the browser that the Chrome stub started.
+  connect: () => Promise<BrowserContext>;
+  // The arguments of each start of the Chrome stub.
+  chromeStubArgs: () => Promise<string[][]>;
 };
 
 export type CliResult = {
@@ -39,7 +44,6 @@ export type CliResult = {
 export type TestFixtures = {
   browserWithExtension: BrowserWithExtension,
   pathToExtension: string,
-  startExtensionClient: (env?: Record<string, string>) => Promise<{ browserContext: BrowserContext, client: Client }>,
   cli: (args: string[], options?: { env?: Record<string, string> }) => Promise<CliResult>;
 };
 
@@ -59,22 +63,28 @@ export const test = base.extend<TestFixtures>({
     test.skip('chromium' !== mcpBrowser, '--load-extension is not supported for official builds of Chromium');
 
     let browserContext: BrowserContext | undefined;
+    let stubBrowser: Browser | undefined;
     const userDataDir = testInfo.outputPath('extension-user-data-dir');
     // --load-extension does not populate Default/Extensions/<id>; create the folder
     // so the relay's extension-installed check recognizes the test profile.
     await fs.mkdir(path.join(userDataDir, 'Default', 'Extensions', extensionId), { recursive: true });
-    await use({
+    const browserWithExtension: BrowserWithExtension = {
       userDataDir,
-      launch: async (mode?: 'disable-extension') => {
+      chromeStubEnv: {
+        PLAYWRIGHT_MCP_EXECUTABLE_PATH: path.join(__dirname, 'chrome-stub.js'),
+        PWTEST_CHROME_STUB_EXECUTABLE: chromium.executablePath(),
+        PWTEST_CHROME_STUB_EXTENSION: pathToExtension,
+      },
+      launched: false,
+      launch: async (mode?: 'disable-extension', additionalExtensions: string[] = []) => {
+        const extensions = [pathToExtension, ...additionalExtensions].join(',');
         browserContext = await chromium.launchPersistentContext(userDataDir, {
           channel: mcpBrowser,
-          // Opening the browser singleton only works in headed.
-          headless: false,
-          // Automation disables singleton browser process behavior, which is necessary for the extension.
-          ignoreDefaultArgs: ['--enable-automation'],
-          args: mode === 'disable-extension' ? [] : [
-            `--disable-extensions-except=${pathToExtension}`,
-            `--load-extension=${pathToExtension}`,
+          // The Chrome stub finds the browser through the port file in the profile.
+          args: mode === 'disable-extension' ? ['--remote-debugging-port=0'] : [
+            '--remote-debugging-port=0',
+            `--disable-extensions-except=${extensions}`,
+            `--load-extension=${extensions}`,
           ],
         });
 
@@ -83,26 +93,43 @@ export const test = base.extend<TestFixtures>({
         if (!browserContext.serviceWorkers().length)
           await browserContext.waitForEvent('serviceworker');
 
+        browserWithExtension.launched = true;
         return browserContext;
-      }
-    });
+      },
+      connect: async () => {
+        let port: string | undefined;
+        await expect.poll(async () => port = await debuggingPort()).toBeTruthy();
+        stubBrowser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+        return stubBrowser.contexts()[0];
+      },
+      chromeStubArgs: async () => {
+        const log = await fs.readFile(path.join(userDataDir, 'chrome-stub.log'), 'utf8').catch(() => '');
+        return log.split('\n').filter(Boolean).map(line => JSON.parse(line));
+      },
+    };
+    const debuggingPort = async () => (await fs.readFile(path.join(userDataDir, 'DevToolsActivePort'), 'utf8').catch(() => '')).split('\n')[0];
+    await use(browserWithExtension);
     await browserContext?.close();
+    // The stub can start the browser in a test that fails before it connects.
+    if (!browserContext && !stubBrowser && await debuggingPort())
+      await browserWithExtension.connect().catch(() => {});
+    if (stubBrowser) {
+      const session = await stubBrowser.newBrowserCDPSession();
+      await session.send('Browser.close').catch(() => {});
+    }
 
     // Free up disk space.
     await fs.rm(userDataDir, { recursive: true, force: true }).catch(() => {});
   },
 
-  startExtensionClient: async ({ browserWithExtension, startClient }, use) => {
-    await use(async (env?: Record<string, string>) => {
-      const browserContext = await browserWithExtension.launch();
-      const client = await startWithExtensionFlag(browserWithExtension, startClient, env);
-      return { browserContext, client };
-    });
+  // Headless Chrome does not hand the connect page over to the running browser, the Chrome stub does.
+  startClient: async ({ startClient, browserWithExtension }, use) => {
+    await use(options => startClient({ ...options, env: { ...chromeStubEnvIfLaunched(browserWithExtension), ...options?.env } }));
   },
 
-  cli: async ({ mcpBrowser }, use, testInfo) => {
+  cli: async ({ mcpBrowser, browserWithExtension }, use, testInfo) => {
     await use(async (args, options) => {
-      return await runCli(args, { mcpBrowser, testInfo, env: options?.env });
+      return await runCli(args, { mcpBrowser, testInfo, env: { ...chromeStubEnvIfLaunched(browserWithExtension), ...options?.env } });
     });
 
     // Cleanup sessions
@@ -115,15 +142,9 @@ export const test = base.extend<TestFixtures>({
 
 export { expect };
 
-export const testWithOldExtensionVersion = test.extend({
-  pathToExtension: async ({ pathToExtension }, use) => {
-    const manifestPath = path.join(pathToExtension, 'manifest.json');
-    const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
-    manifest.version = '0.0.1';
-    await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2));
-    await use(pathToExtension);
-  },
-});
+function chromeStubEnvIfLaunched(browserWithExtension: BrowserWithExtension): Record<string, string> {
+  return browserWithExtension.launched ? browserWithExtension.chromeStubEnv : {};
+}
 
 function cliEnv() {
   return {
@@ -186,59 +207,15 @@ async function runCli(
   });
 }
 
-export async function startWithExtensionFlag(browserWithExtension: BrowserWithExtension, startClient: StartClient, env?: Record<string, string>): Promise<Client> {
-  const { client } = await startClient({
-    args: [`--extension`],
-    env: {
-      ...env,
-      PWTEST_EXTENSION_USER_DATA_DIR: browserWithExtension.userDataDir,
-    },
-  });
-  return client;
-}
-
-export async function readExtensionToken(browserContext: BrowserContext): Promise<string> {
-  const page = await browserContext.newPage();
-  await page.goto(`chrome-extension://${extensionId}/status.html`);
-  const token = await page.locator('.auth-token-code').textContent();
-  await page.close();
-  const [, value] = token?.split('=') || [];
-  return value;
-}
-
-export async function connectWithToken(browserContext: BrowserContext, startClient: StartClient, userDataDir: string): Promise<{ client: Client, stderr: () => string }> {
-  const token = await readExtensionToken(browserContext);
-  const { client, stderr } = await startClient({
-    args: ['--extension'],
-    env: {
-      DEBUG: 'pw:mcp:backend',
-      PLAYWRIGHT_MCP_EXTENSION_TOKEN: token,
-      PWTEST_EXTENSION_USER_DATA_DIR: userDataDir,
-    },
-  });
-  return { client, stderr };
-}
-
-// The connect page closes itself once a different tab is selected, which races
-// with the click — the request reaches the background while the page is being
-// torn down. Swallow the resulting "Target closed" error.
-export async function clickAllowAndSelect(connectPage: Page, tabTitle: RegExp | string): Promise<void> {
-  await connectPage.locator('.tab-item', { hasText: tabTitle }).getByRole('button', { name: 'Allow & select' }).click().catch(e => {
+// The connect page closes itself or becomes the blank tab of the client, which
+// races with the click. Swallow the resulting "Target closed" error.
+export async function clickAllow(connectPage: Page): Promise<void> {
+  await connectPage.getByRole('button', { name: 'Allow' }).click().catch(e => {
     if (!e?.message?.includes(kTargetClosedErrorMessage))
       throw e;
   });
 }
 
-export async function connectAndNavigate(
-  browserContext: BrowserContext,
-  client: Client,
-  url: string,
-): Promise<Awaited<ReturnType<Client['callTool']>>> {
-  const confirmationPagePromise = browserContext.waitForEvent('page', page =>
-    page.url().startsWith(`chrome-extension://${extensionId}/connect.html`)
-  );
-  const navigatePromise = client.callTool({ name: 'browser_navigate', arguments: { url } });
-  const selectorPage = await confirmationPagePromise;
-  await clickAllowAndSelect(selectorPage, 'Welcome');
-  return await navigatePromise;
+export function waitForConnectPage(browserContext: BrowserContext): Promise<Page> {
+  return browserContext.waitForEvent('page', page => page.url().startsWith(`chrome-extension://${extensionId}/connect.html`));
 }

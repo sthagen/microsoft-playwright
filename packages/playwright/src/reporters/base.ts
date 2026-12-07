@@ -21,7 +21,7 @@ import realColors from 'colors/safe';
 import { noColors } from '@isomorphic/colors';
 import { msToString } from '@isomorphic/formatUtils';
 import { parseErrorStack } from '@utils/stackTrace';
-import { getPackageManagerExecCommand } from '@utils/env';
+import { getAsBooleanFromENV, getPackageManagerExecCommand } from '@utils/env';
 import { fitToWidth } from '@utils/stringWidth';
 
 import { resolveReporterOutputPath, stripAnsiEscapes } from '../util';
@@ -397,8 +397,9 @@ export function isFailure(test: TestCase): boolean {
 
 export type TestFilter = (test: TestCase) => boolean;
 
-export function createTestFilter(options: CommonReporterOptions): TestFilter | undefined {
-  return options.onlyFailures ? isFailure : undefined;
+export function createTestFilter(options: CommonReporterOptions, reporterName: 'HTML' | 'JSON' | 'JUNIT'): TestFilter | undefined {
+  const onlyFailures = options._mode !== 'list' && getAsBooleanFromENV(`PLAYWRIGHT_${reporterName}_ONLY_FAILURES`, !!options.onlyFailures);
+  return onlyFailures ? isFailure : undefined;
 }
 
 export function* visitTests(suite: Suite, filter?: TestFilter): Generator<TestCase> {
@@ -522,12 +523,6 @@ function quotePathIfNeeded(path: string): string {
   return path;
 }
 
-const kReportedSymbol = Symbol('reported');
-
-export function markErrorsAsReported(result: TestResult) {
-  (result as any)[kReportedSymbol] = result.errors.length;
-}
-
 export function formatResultFailure(screen: Screen, test: TestCase, result: TestResult, initialIndent: string): ErrorDetails[] {
   const errorDetails: ErrorDetails[] = [];
 
@@ -542,8 +537,7 @@ export function formatResultFailure(screen: Screen, test: TestCase, result: Test
     });
   }
 
-  const reportedIndex = (result as any)[kReportedSymbol] || 0;
-  for (const error of result.errors.slice(reportedIndex)) {
+  for (const error of result.errors) {
     const formattedError = formatError(screen, error);
     errorDetails.push({
       message: indent(formattedError.message, initialIndent),

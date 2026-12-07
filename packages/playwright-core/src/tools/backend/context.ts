@@ -19,14 +19,15 @@ import os from 'os';
 import path from 'path';
 
 import debug from 'debug';
-import { escapeWithQuotes } from '@isomorphic/stringUtils';
+import { escapeRegExp, escapeWithQuotes } from '@isomorphic/stringUtils';
 import { disposeAll } from '@isomorphic/disposable';
 import { eventsHelper } from '@utils/eventsHelper';
-import { isPathInside, isSystemDirectory, isWritable, resolveSymlinks, sanitizeForFilePath } from '@utils/fileUtils';
+import { isPathInside, isSystemDirectory, isWritableDirectory, resolveSymlinks, sanitizeForFilePath } from '@utils/fileUtils';
 import { playwright } from '../../inprocess';
 
 import { dedent, languageGeneratorId, secretCode } from './codegen';
 import { Tab } from './tab';
+import { throwIfExecutableMissing } from '../utils/browserErrors';
 
 import type { BrowserContextEx } from './browserContextEx';
 import type { CodegenLanguage } from './codegen';
@@ -43,6 +44,7 @@ export type ContextConfig = {
   capabilities?: ToolCapability[];
   codegen?: 'typescript' | 'python' | 'java' | 'csharp' | 'none';
   console?: { level?: 'error' | 'warning' | 'info' | 'debug' };
+  extension?: boolean;
   imageResponses?: 'allow' | 'omit' | 'only';
   filePaths?: 'relative' | 'absolute';
   network?: {
@@ -53,6 +55,7 @@ export type ContextConfig = {
   outputMaxSize?: number;
   saveSession?: boolean;
   secrets?: Record<string, string>;
+  redactUrlParams?: string[];
   sharedBrowserContext?: boolean;
   snapshot?: {
     mode?: 'full' | 'none';
@@ -94,6 +97,7 @@ export type RouteEntry = {
 export type FilenameTemplate = {
   prefix: string;
   ext: string;
+  ordinal?: boolean;
   suggestedFilename?: string;
   date?: Date;
 };
@@ -130,10 +134,11 @@ export class Context {
     traces: (TraceInfo & { browserContext: playwrightTypes.BrowserContext })[];
   } | undefined;
   private _disposables: Disposable[] = [];
+  private _outputFiles = new Set<string>();
 
   private _webmcpToolsSignature = '';
+  private _redactUrlParamsRegex: RegExp | undefined;
 
-  private _runningToolName: string | undefined;
   private _pendingUnhandledRejections: unknown[] = [];
   private _unhandledRejectionListeners = new Set<(reason: unknown) => void>();
   private _onUnhandledRejection = (reason: unknown) => {
@@ -149,6 +154,11 @@ export class Context {
     this._defaultBrowserContext = browserContext;
     if (this.config.testIdAttribute)
       playwright.selectors.setTestIdAttribute(this.config.testIdAttribute);
+    const redactUrlParams = this.config.redactUrlParams?.filter(Boolean);
+    // Matches `name=value` after `?`, `&` or `#`, so that both query and fragment parameters are covered.
+    // The value ends where a URL would end inside markdown, YAML or JSON.
+    if (redactUrlParams?.length)
+      this._redactUrlParamsRegex = new RegExp(`([?&#](?:${redactUrlParams.map(escapeRegExp).join('|')})=)[^&#\\s"'<>()\\[\\]\`\\\\]+`, 'gi');
     testDebug('create context');
     process.on('unhandledRejection', this._onUnhandledRejection);
   }
@@ -242,7 +252,15 @@ export class Context {
 
   async outputFile(template: FilenameTemplate, options: { origin: 'code' | 'llm' }): Promise<string> {
     const baseName = template.suggestedFilename || `${template.prefix}-${(template.date ?? new Date()).toISOString().replace(/[:.]/g, '-')}${template.ext ? '.' + template.ext : ''}`;
-    return await outputFile(this.options, baseName, options);
+    const resolvedFile = await outputFile(this.options, baseName, options);
+    if (!template.ordinal)
+      return resolvedFile;
+    const { dir, name, ext } = path.parse(resolvedFile);
+    let fileName = resolvedFile;
+    for (let ordinal = 1; this._outputFiles.has(fileName) || fs.existsSync(fileName); ++ordinal)
+      fileName = path.join(dir, `${name}-${ordinal}${ext}`);
+    this._outputFiles.add(fileName);
+    return fileName;
   }
 
   async startVideoRecording(fileName: string, params: VideoParams) {
@@ -250,8 +268,13 @@ export class Context {
       throw new Error('Video recording has already been started.');
     await this.ensureBrowserContext();
     this._video = { params, fileName, fileNames: [] };
-    for (const tab of this._tabs)
-      await this._startPageVideo(tab.page);
+    try {
+      for (const tab of this._tabs)
+        await this._startPageVideo(tab.page);
+    } catch (error) {
+      await this.stopVideoRecording().catch(() => {});
+      throw error;
+    }
   }
 
   async stopVideoRecording(): Promise<string[]> {
@@ -347,7 +370,10 @@ export class Context {
     }
     this._video.fileNames.push(fileName);
     const { cursor, ...startParams } = this._video.params;
-    await page.screencast.start({ path: fileName, ...startParams });
+    await page.screencast.start({ path: fileName, ...startParams }).catch(error => {
+      throwIfExecutableMissing(error, 'ffmpeg', this.config.skillMode);
+      throw error;
+    });
     if (cursor) {
       // Show the cursor only, the action title is what `browser_video_show_actions` is for.
       await page.screencast.showActions({ cursor: 'pointer', duration: kCursorDuration, style: { title: 'display: none' } });
@@ -412,14 +438,6 @@ export class Context {
     return toRemove.length;
   }
 
-  isRunningTool() {
-    return this._runningToolName !== undefined;
-  }
-
-  setRunningTool(name: string | undefined) {
-    this._runningToolName = name;
-  }
-
   private async _setupRequestInterception(context: playwrightTypes.BrowserContext, disposables: Disposable[]) {
     if (this.config.network?.allowedOrigins?.length) {
       disposables.push(await context.route('**', route => route.abort('blockedbyclient')));
@@ -461,6 +479,14 @@ export class Context {
     const browserContext = isolatedContext ? await this._createIsolatedContext(isolatedContext) : this._defaultBrowserContext;
     // Isolated contexts are closed in dispose(), which tears down their routes, scripts and listeners.
     const disposables = isolatedContext ? [] : this._disposables;
+    disposables.push(eventsHelper.addEventListener(browserContext, 'error', error => {
+      const tabs = this._tabs.filter(tab => tab.page.context() === browserContext);
+      const tab = tabs.find(tab => tab.isCurrentTab()) ?? tabs[0];
+      if (tab)
+        tab.logError(error);
+      else
+        debug('pw:tools:error')(error);
+    }));
     await this._setupRequestInterception(browserContext, disposables);
 
     for (const initScript of this.config.browser?.initScript || [])
@@ -511,6 +537,8 @@ export class Context {
         continue;
       text = text.replaceAll(secretValue, `<secret>${secretName}</secret>`);
     }
+    if (this._redactUrlParamsRegex)
+      text = text.replace(this._redactUrlParamsRegex, '$1<redacted>');
     return text;
   }
 }
@@ -543,17 +571,45 @@ export function outputDir(options: ContextOptions): string {
   if (options.config.outputDir)
     return path.resolve(options.config.outputDir);
   const baseName = options.config.skillMode ? '.playwright-cli' : '.playwright-mcp';
-  if (isSystemDirectory(options.cwd) || !isWritable(options.cwd))
+  if (!isSuitableOutputDirectory(options, options.cwd))
     return path.join(os.tmpdir(), baseName);
   return path.join(options.cwd, baseName);
+}
+
+const outputDirectorySuitability = new WeakMap<ContextOptions, Map<string, boolean>>();
+
+export function isSuitableOutputDirectory(options: ContextOptions, dir: string): boolean {
+  let directories = outputDirectorySuitability.get(options);
+  if (!directories) {
+    directories = new Map();
+    outputDirectorySuitability.set(options, directories);
+  }
+  let suitable = directories.get(dir);
+  if (suitable === undefined) {
+    suitable = !isSystemDirectory(dir) && isWritableDirectory(dir);
+    directories.set(dir, suitable);
+  }
+  return suitable;
 }
 
 export async function outputFile(options: ContextOptions, fileName: string, flags: { origin: 'code' | 'llm' }): Promise<string> {
   const resolvedFile = path.resolve(outputDir(options), fileName);
   await checkFile(options, resolvedFile, flags);
+  await gitIgnoreDefaultOutputDir(options);
   await fs.promises.mkdir(path.dirname(resolvedFile), { recursive: true });
   debug('pw:mcp:file')(resolvedFile);
   return resolvedFile;
+}
+
+async function gitIgnoreDefaultOutputDir(options: ContextOptions) {
+  if (options.config.outputDir)
+    return;
+  const dir = outputDir(options);
+  await fs.promises.mkdir(dir, { recursive: true });
+  await fs.promises.writeFile(path.join(dir, '.gitignore'), '*\n', { flag: 'wx' }).catch(error => {
+    if (error.code !== 'EEXIST')
+      throw error;
+  });
 }
 
 async function checkFile(options: ContextOptions, resolvedFilename: string, flags: { origin: 'code' | 'llm' }) {

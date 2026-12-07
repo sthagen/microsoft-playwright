@@ -53,9 +53,9 @@ Assume watch is running and code is up to date. Generated files (types, channels
 npm run flint
 ```
 
-Runs all lint checks in parallel: eslint, tsc, doclint, check-deps, generate_channels, generate_types, lint-tests, test-types, lint-packages, code-snippet linting.
+Runs all lint checks in parallel: eslint, tsc, doclint, check-deps, generate_channels, generate_types, lint-tests, test-types, lint-packages, code-snippet linting, check-dependency-age (every version in `package-lock.json` must be at least 7 days old, unless only a newer version fixes an advisory of high or critical severity).
 
-**Always run `flint` before committing.** Do not use `tsc --noEmit` or individual lint commands separately.
+**Run `flint` only before you upload a PR, and only after `npm run build`.** Do not run it before each commit. Do not use `tsc --noEmit` or individual lint commands separately.
 
 ## Test Commands
 
@@ -88,6 +88,24 @@ npm run ctest-mcp snapshot                             # By file name part
 
 **Decision rule**: Does the test need `browser`/`browserType`/`context` → `tests/library/`. Just needs `page` + `server` → `tests/page/`.
 
+### Test Scope
+
+- **Same use case, same test**: if an existing test covers the exact same use case, add the new assertion to that test. In all other cases, write a new test.
+- **One aspect, one test**: never put distant aspects of the same feature into the same test. Write a separate test for each aspect.
+
+### Regression tests
+
+- Tag the test with the issue: `test('...', { annotation: { type: 'issue', description: '<issue url>' } }, async ({ page, server }) => { ... })`.
+- No `test.beforeAll`, `test.afterAll`, `http.createServer`, or manual setup and teardown. The fixtures give you a page and a web server: `server.setRoute(...)`, `server.setRedirect(...)`, `server.PREFIX`, `server.EMPTY_PAGE`. Drive the page with `page.setContent(...)` or `page.goto(server.PREFIX + '/...')`.
+- Good models: "should return event source" in `tests/page/page-network-request.spec.ts` (an SSE endpoint through `server.setRoute`, no lifecycle hooks); "should use light DOM structure for child combinator with slotted content" in `tests/page/selectors-css.spec.ts` (`page.setContent` with inline shadow DOM); "should report worker script as network request after redirect" in `tests/page/workers.spec.ts` (routes and redirects, plus a `fixme` for a browser gap).
+- Run the test on all three browsers: `npm run ctest <file>`, `npm run ftest <file>`, `npm run wtest <file>`; `--headed` for a headed run.
+
+## New APIs
+
+**All new APIs are for all languages.** When you add a class, method, option, or event to `docs/src/api/`, do not add `* langs: js`. Write the docs so that the Python, Java, and .NET ports can implement the API: give the per-language aliases, parameter forms, and code snippets where they differ.
+
+Make an API JavaScript-only only when the user explicitly asks for it. Do not infer it from the task, and do not use `* langs: js` to skip the work for the other languages. If you think an API cannot work in the other languages, stop and ask.
+
 ## DEPS System
 
 Import boundaries are enforced via `DEPS.list` files (52+ across the repo), checked by `npm run flint`.
@@ -106,7 +124,7 @@ Non-exported classes have no naming convention; they are internal implementation
 
 ## Commit Convention
 
-Before committing, run `npm run flint` and fix errors.
+Before you upload a PR, run `npm run build`, then `npm run flint`, and fix errors.
 
 Semantic commit messages: `label(scope): description`
 
@@ -158,6 +176,14 @@ not literally named above, the answer is still no.
 **Never amend commits.** Always create a new commit for follow-up changes, even when iterating on an open PR. Amending rewrites history and forces a force-push, losing the incremental review trail. Only amend if the user explicitly says so.
 
 **Never `git push` without an explicit instruction to push.** Applies even when a PR is already open for the branch — additional commits are immediately visible to reviewers. Commit locally, report what was committed, and wait. Only push when the user's message contains "push", "upload", "create PR", "ship it", or equivalent.
+
+## Browser bugs
+
+When the root cause is in a browser and the fix does not belong in this repo:
+
+- **Firefox** is built in `microsoft/playwright-browsers`. File the bug as an issue there, labeled `browser-firefox`, with the condensed Playwright test as the repro and a link to the Playwright issue.
+- **WebKit** is built in `microsoft/playwright-webkit`. File the bug as an issue there, with the condensed Playwright test as the repro and a link to the Playwright issue.
+- **Chromium** bugs go upstream, to https://crbug.com/new, with a repro that needs no Playwright: a plain page or CDP commands. Only a person can file there. When a newer Chromium broke something that worked before, find the upstream commit first with the [playwright-bisect-chromium](.claude/skills/playwright-bisect-chromium/SKILL.md) skill.
 
 ## Development Guides
 

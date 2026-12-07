@@ -68,6 +68,9 @@ export const WorkbenchLoader: React.FunctionComponent<{
     return () => document.removeEventListener('paste', listener);
   });
   React.useEffect(() => {
+    // Only a hosted viewer takes a trace from the page that embeds or opens it.
+    if (new URL(window.location.href).searchParams.has('localServer'))
+      return;
     const listener = (e: MessageEvent) => {
       const { method, params } = e.data;
 
@@ -112,8 +115,7 @@ export const WorkbenchLoader: React.FunctionComponent<{
     }
 
     if (params.has('isServer')) {
-      const guid = new URLSearchParams(window.location.search).get('ws');
-      const wsURL = new URL(`../${guid}`, window.location.toString());
+      const wsURL = new URL('../ws', window.location.toString());
       wsURL.protocol = (window.location.protocol === 'https:' ? 'wss:' : 'ws:');
       const testServerConnection = new TestServerConnection(new WebSocketTestServerTransport(wsURL));
       testServerConnection.onLoadTraceRequested(async params => {

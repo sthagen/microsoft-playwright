@@ -142,6 +142,7 @@ const longhandTypes: Record<string, LonghandType> = {
   'browser.contextOptions.isMobile': 'boolean',
   'browser.contextOptions.javaScriptEnabled': 'boolean',
   'browser.contextOptions.locale': 'string',
+  'browser.contextOptions.locateOnlyVisible': 'boolean',
   'browser.contextOptions.offline': 'boolean',
   'browser.contextOptions.permissions': 'string[]',
   'browser.contextOptions.reducedMotion': 'string',
@@ -155,7 +156,14 @@ const longhandTypes: Record<string, LonghandType> = {
 
   // top-level
   'extension': 'boolean',
+  'tabGroup': 'boolean',
+  'sessionName': 'string',
+  'resumeSession': 'boolean',
+  'sessionColor': 'string',
+  'background': 'boolean',
+  'closeTabsOnDisconnect': 'boolean',
   'capabilities': 'string[]',
+  'redactUrlParams': 'string[]',
   'saveSession': 'boolean',
   'saveVideo': 'size',
   'sharedBrowserContext': 'boolean',
@@ -164,6 +172,7 @@ const longhandTypes: Record<string, LonghandType> = {
   'imageResponses': 'string',
   'filePaths': 'string',
   'allowUnrestrictedFileAccess': 'boolean',
+  'ignoreRoots': 'boolean',
   'codegen': 'string',
   'testIdAttribute': 'string',
 

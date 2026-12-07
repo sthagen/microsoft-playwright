@@ -26,7 +26,8 @@ import { IdleTimer, defaultIdleTimeout } from '../backend/idleTimer';
 import { createExtensionBrowser } from './extensionContextFactory';
 import { connectToBrowserAcrossVersions, descriptorEndpoint } from '../utils/connect';
 import { serverRegistry } from '../../serverRegistry';
-import { resolveExtensionOptions } from './config';
+import { isExtensionURL, resolveExtensionURL } from './config';
+import { throwIfExecutableMissing } from '../utils/browserErrors';
 // eslint-disable-next-line no-restricted-imports
 import { connectToBrowser } from '../../client/connect';
 
@@ -52,12 +53,14 @@ export type BindOptions = {
 
 export async function createBrowserWithInfo(config: FullConfig, clientInfo: ClientInfo, cliOptions: CLIOptions, bindOptions: BindOptions): Promise<BrowserWithInfo> {
   const info = await createBrowser(config, clientInfo, cliOptions, bindOptions);
-  const idleTimeout = config.timeouts?.idle ?? (info.ownership === 'own' && config.browser.launchOptions.headless ? defaultIdleTimeout : undefined);
-  if (idleTimeout) {
-    info.idleTimer = new IdleTimer(idleTimeout, () => info.browser.close().catch(() => {}));
-    info.browser.once('disconnected', () => info.idleTimer?.dispose());
-  }
+  info.idleTimer = createIdleTimer(config, info.ownership, () => info.browser.close().catch(() => {}));
+  info.browser.once('disconnected', () => info.idleTimer?.dispose());
   return info;
+}
+
+export function createIdleTimer(config: FullConfig, ownership: BrowserWithInfo['ownership'], onIdle: () => void): IdleTimer | undefined {
+  const idleTimeout = config.timeouts?.idle ?? (ownership === 'own' && config.browser.launchOptions.headless ? defaultIdleTimeout : undefined);
+  return idleTimeout ? new IdleTimer(idleTimeout, onIdle) : undefined;
 }
 
 async function createBrowser(config: FullConfig, clientInfo: ClientInfo, cliOptions: CLIOptions, bindOptions: BindOptions): Promise<BrowserWithInfo> {
@@ -66,15 +69,24 @@ async function createBrowser(config: FullConfig, clientInfo: ClientInfo, cliOpti
 
   let browser: playwrightTypes.Browser;
   let ownership: 'attached' | 'own' = 'own';
-  if (config.browser.cdpEndpoint) {
+  const cdpEndpoint = config.browser.cdpEndpoint;
+  if (cdpEndpoint && !isExtensionURL(cdpEndpoint)) {
     browser = await createCDPBrowser(config, clientInfo);
     ownership = 'attached';
-  } else if (config.browser.isolated) {
+  } else if (config.browser.isolated && !cdpEndpoint) {
     browser = await createIsolatedBrowser(config, clientInfo);
     ownership = 'own';
   } else if (config.extension) {
-    const { channel, executablePath, profileDirName } = resolveExtensionOptions(cliOptions);
-    browser = await createExtensionBrowser(channel, executablePath, config.browser.userDataDir, profileDirName, clientInfo.clientName);
+    const tabGroup = config.tabGroup === false ? undefined : { title: config.sessionName, color: config.sessionColor };
+    browser = await createExtensionBrowser(resolveExtensionURL(config, cliOptions), {
+      clientName: clientInfo.clientName,
+      tabGroup,
+      resumeSession: config.resumeSession,
+      background: config.background,
+      closeTabsOnDisconnect: config.closeTabsOnDisconnect,
+      headers: config.browser.cdpHeaders,
+      timeout: config.browser.cdpTimeout,
+    });
     ownership = 'attached';
   } else {
     browser = await createPersistentBrowser(config, clientInfo);
@@ -120,7 +132,7 @@ async function createIsolatedBrowser(config: FullConfig, clientInfo: ClientInfo)
     handleSIGINT: false,
     handleSIGTERM: false,
   }).catch(error => {
-    throwIfExecutableMissing(error, config);
+    throwIfExecutableMissing(error, config.browser.launchOptions?.channel ?? config.browser.browserName, config.skillMode);
     throw error;
   });
   return browser;
@@ -134,7 +146,9 @@ async function createCDPBrowser(config: FullConfig, clientInfo: ClientInfo): Pro
     timeout: config.browser.cdpTimeout,
     noDefaults: true,
     artifactsDir,
-  });
+    // Do not let a page with a busy renderer block the connection.
+    maxPageAttachTime: 10000,
+  } as playwrightTypes.ConnectOverCDPOptions);
   return browser;
 }
 
@@ -211,7 +225,7 @@ async function createPersistentBrowser(config: FullConfig, clientInfo: ClientInf
     const browser = browserContext.browser()!;
     return browser;
   } catch (error: any) {
-    throwIfExecutableMissing(error, config);
+    throwIfExecutableMissing(error, config.browser.launchOptions?.channel ?? config.browser.browserName, config.skillMode);
     if (error.message.includes('cannot open shared object file: No such file or directory')) {
       const browserName = launchOptions.channel ?? config.browser.browserName;
       throw new Error(`Missing system dependencies required to run browser ${browserName}. Install them with: sudo npx playwright install-deps ${browserName}`);
@@ -273,20 +287,4 @@ export function isProfileLocked(userDataDir: string): boolean {
   } catch {
     return false;
   }
-}
-
-function throwIfExecutableMissing(error: Error, config: FullConfig): void {
-  // The "Executable doesn't exist" prefix is shared by all managed binaries
-  // (browser, ffmpeg, winldd). Disambiguate by the path so the user is told
-  // which dependency to install, and surface the executable path itself so a
-  // version mismatch (an installed build vs. the expected build) is
-  // diagnosable rather than looking like a missing install.
-  if (!error.message.includes(`Executable doesn't exist`))
-    return;
-  const target = error.message.includes('ffmpeg') ? 'ffmpeg' : (config.browser.launchOptions?.channel ?? config.browser.browserName);
-  const label = target === 'ffmpeg' ? 'FFmpeg' : `Browser "${target}"`;
-  const command = config.skillMode ? `playwright-cli install-browser ${target}` : `npx @playwright/mcp install-browser ${target}`;
-  const match = error.message.match(/Executable doesn't exist at ([^\r\n]+)/);
-  const location = match ? `; expected executable at ${match[1].trim()}` : '';
-  throw new Error(`${label} is not installed${location}. Run \`${command}\` to install`);
 }

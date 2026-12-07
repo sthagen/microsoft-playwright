@@ -56,7 +56,7 @@ async def run(playwright: Playwright):
         data={"name": REPO},
     )
     assert response.ok
-    assert response.json()["name"] == REPO
+    assert (await response.json())["name"] == REPO
 
     # Delete a repository.
     response = await api_request_context.delete(
@@ -68,7 +68,7 @@ async def run(playwright: Playwright):
         },
     )
     assert response.ok
-    assert await response.body() == '{"status": "ok"}'
+    assert await response.text() == '{"status": "ok"}'
 
 async def main():
     async with async_playwright() as playwright:
@@ -121,7 +121,7 @@ with sync_playwright() as p:
         },
     )
     assert response.ok
-    assert await response.body() == '{"status": "ok"}'
+    assert response.text() == '{"status": "ok"}'
 ```
 
 ## async method: APIRequestContext.addCookies
@@ -217,8 +217,7 @@ await request.ClearCookiesAsync(new() { Name = "session-id", Domain = "my-origin
 
 ## async method: APIRequestContext.cookies
 * since: v1.64
-- returns: <[Array]<[Object]>>
-  * alias: Cookie
+- returns: "Cookie" <[Array]<[Object]>>
   * alias-csharp: BrowserContextCookiesResult
   - `name` <[string]>
   - `value` <[string]>
@@ -227,7 +226,7 @@ await request.ClearCookiesAsync(new() { Name = "session-id", Domain = "my-origin
   - `expires` <[float]> Unix time in seconds.
   - `httpOnly` <[boolean]>
   - `secure` <[boolean]>
-  - `sameSite` <[SameSiteAttribute]<"Strict"|"Lax"|"None">>
+  - `sameSite` "SameSiteAttribute" <"Strict"|"Lax"|"None">
   - `partitionKey` ?<[string]>
 
 If no URLs are specified, this method returns all cookies. If URLs are specified, only cookies that affect those URLs
@@ -273,7 +272,10 @@ context cookies from the response. The method will automatically follow redirect
 ### option: APIRequestContext.delete.headers = %%-js-python-csharp-fetch-option-headers-%%
 * since: v1.16
 
-### option: APIRequestContext.delete.data = %%-js-python-csharp-fetch-option-data-%%
+### option: APIRequestContext.delete.data = %%-js-fetch-option-data-%%
+* since: v1.17
+
+### option: APIRequestContext.delete.data = %%-python-csharp-fetch-option-data-%%
 * since: v1.17
 
 ### option: APIRequestContext.delete.form = %%-js-fetch-option-form-%%
@@ -452,7 +454,10 @@ If set changes the fetch method (e.g. [PUT](https://developer.mozilla.org/en-US/
 ### option: APIRequestContext.fetch.headers = %%-js-python-csharp-fetch-option-headers-%%
 * since: v1.16
 
-### option: APIRequestContext.fetch.data = %%-js-python-csharp-fetch-option-data-%%
+### option: APIRequestContext.fetch.data = %%-js-fetch-option-data-%%
+* since: v1.16
+
+### option: APIRequestContext.fetch.data = %%-python-csharp-fetch-option-data-%%
 * since: v1.16
 
 ### option: APIRequestContext.fetch.form = %%-js-fetch-option-form-%%
@@ -567,7 +572,10 @@ await request.GetAsync("https://example.com/api/getText", new() { Params = query
 ### option: APIRequestContext.get.headers = %%-js-python-csharp-fetch-option-headers-%%
 * since: v1.16
 
-### option: APIRequestContext.get.data = %%-js-python-csharp-fetch-option-data-%%
+### option: APIRequestContext.get.data = %%-js-fetch-option-data-%%
+* since: v1.26
+
+### option: APIRequestContext.get.data = %%-python-csharp-fetch-option-data-%%
 * since: v1.26
 
 ### option: APIRequestContext.get.form = %%-js-fetch-option-form-%%
@@ -634,7 +642,10 @@ context cookies from the response. The method will automatically follow redirect
 ### option: APIRequestContext.head.headers = %%-js-python-csharp-fetch-option-headers-%%
 * since: v1.16
 
-### option: APIRequestContext.head.data = %%-js-python-csharp-fetch-option-data-%%
+### option: APIRequestContext.head.data = %%-js-fetch-option-data-%%
+* since: v1.26
+
+### option: APIRequestContext.head.data = %%-python-csharp-fetch-option-data-%%
 * since: v1.26
 
 ### option: APIRequestContext.head.form = %%-python-fetch-option-form-%%
@@ -701,7 +712,10 @@ context cookies from the response. The method will automatically follow redirect
 ### option: APIRequestContext.patch.headers = %%-js-python-csharp-fetch-option-headers-%%
 * since: v1.16
 
-### option: APIRequestContext.patch.data = %%-js-python-csharp-fetch-option-data-%%
+### option: APIRequestContext.patch.data = %%-js-fetch-option-data-%%
+* since: v1.16
+
+### option: APIRequestContext.patch.data = %%-python-csharp-fetch-option-data-%%
 * since: v1.16
 
 ### option: APIRequestContext.patch.form = %%-js-fetch-option-form-%%
@@ -889,7 +903,10 @@ await request.PostAsync("https://example.com/api/uploadScript", new() { Multipar
 ### option: APIRequestContext.post.headers = %%-js-python-csharp-fetch-option-headers-%%
 * since: v1.16
 
-### option: APIRequestContext.post.data = %%-js-python-csharp-fetch-option-data-%%
+### option: APIRequestContext.post.data = %%-js-fetch-option-data-%%
+* since: v1.16
+
+### option: APIRequestContext.post.data = %%-python-csharp-fetch-option-data-%%
 * since: v1.16
 
 ### option: APIRequestContext.post.form = %%-js-fetch-option-form-%%
@@ -956,7 +973,10 @@ context cookies from the response. The method will automatically follow redirect
 ### option: APIRequestContext.put.headers = %%-js-python-csharp-fetch-option-headers-%%
 * since: v1.16
 
-### option: APIRequestContext.put.data = %%-js-python-csharp-fetch-option-data-%%
+### option: APIRequestContext.put.data = %%-js-fetch-option-data-%%
+* since: v1.16
+
+### option: APIRequestContext.put.data = %%-python-csharp-fetch-option-data-%%
 * since: v1.16
 
 ### option: APIRequestContext.put.form = %%-python-fetch-option-form-%%
@@ -996,8 +1016,8 @@ context cookies from the response. The method will automatically follow redirect
 
 ## async method: APIRequestContext.storageState
 * since: v1.16
-- returns: <[Object]>
-  - `cookies` <[Array]<[Object]>>
+- returns: "StorageState" <[Object]>
+  - `cookies` "StorageStateCookie" <[Array]<[Object]>>
     - `name` <[string]>
     - `value` <[string]>
     - `domain` <[string]>
@@ -1005,10 +1025,10 @@ context cookies from the response. The method will automatically follow redirect
     - `expires` <[float]> Unix time in seconds.
     - `httpOnly` <[boolean]>
     - `secure` <[boolean]>
-    - `sameSite` <[SameSiteAttribute]<"Strict"|"Lax"|"None">>
-  - `origins` <[Array]<[Object]>>
+    - `sameSite` "SameSiteAttribute" <"Strict"|"Lax"|"None">
+  - `origins` "OriginState" <[Array]<[Object]>>
     - `origin` <[string]>
-    - `localStorage` <[Array]<[Object]>>
+    - `localStorage` "LocalStorageEntry" <[Array]<[Object]>>
       - `name` <[string]>
       - `value` <[string]>
 

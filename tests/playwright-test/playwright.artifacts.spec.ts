@@ -35,7 +35,15 @@ const testFiles = {
     import os from 'os';
     import path from 'path';
 
-    import { test, expect } from '@playwright/test';
+    import { test as base, expect } from '@playwright/test';
+
+    const test = base.extend({
+      inspectArtifacts: [async ({}, use, workerInfo) => {
+        await use();
+        const artifactsDir = path.join(workerInfo.project.outputDir, '.playwright-artifacts-' + workerInfo.workerIndex);
+        console.log('%%temporary screenshots: ' + JSON.stringify(fs.readdirSync(artifactsDir).filter(file => file.endsWith('.png'))));
+      }, { scope: 'worker', auto: true }],
+    });
 
     test.describe('shared', () => {
       let page;
@@ -128,7 +136,7 @@ test('should work with screenshot: on', async ({ runInlineTest }, testInfo) => {
   const result = await runInlineTest({
     ...testFiles,
     'playwright.config.ts': `
-      module.exports = { use: { screenshot: 'on' } };
+      export default { use: { screenshot: 'on' } };
     `,
   }, { workers: 1 }, { PLAYWRIGHT_NO_COPY_PROMPT: 'true' });
 
@@ -167,17 +175,20 @@ test('should work with screenshot: on', async ({ runInlineTest }, testInfo) => {
   ]);
 });
 
-test('should work with screenshot: only-on-failure', async ({ runInlineTest }, testInfo) => {
+test('should work with screenshot: only-on-failure', {
+  annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright/issues/44086' }
+}, async ({ runInlineTest }, testInfo) => {
   const result = await runInlineTest({
     ...testFiles,
     'playwright.config.ts': `
-      module.exports = { use: { screenshot: 'only-on-failure' } };
+      export default { use: { screenshot: 'only-on-failure' } };
     `,
   }, { workers: 1 }, { PLAYWRIGHT_NO_COPY_PROMPT: 'true' });
 
   expect(result.exitCode).toBe(1);
   expect(result.passed).toBe(5);
   expect(result.failed).toBe(5);
+  expect(result.outputLines).toEqual(Array(5).fill('temporary screenshots: []'));
   expect(listFiles(testInfo.outputPath('test-results'))).toEqual([
     '.last-run.json',
     'artifacts-failing',
@@ -209,7 +220,7 @@ test('should work with screenshot: on-first-failure', async ({ runInlineTest }, 
       });
     `,
     'playwright.config.ts': `
-      module.exports = {
+      export default {
         retries: 1,
         use: { screenshot: 'on-first-failure' }
       };
@@ -241,7 +252,7 @@ test('should work with screenshot: only-on-failure & fullPage', async ({ runInli
     });
     `,
     'playwright.config.ts': `
-      module.exports = { use: { screenshot: { mode: 'only-on-failure', fullPage: true } } };
+      export default { use: { screenshot: { mode: 'only-on-failure', fullPage: true } } };
     `,
   }, { workers: 1 }, { PLAYWRIGHT_NO_COPY_PROMPT: 'true' });
   expect(result.exitCode).toBe(1);
@@ -295,7 +306,7 @@ test('should work with trace: on', async ({ runInlineTest }, testInfo) => {
   const result = await runInlineTest({
     ...testFiles,
     'playwright.config.ts': `
-      module.exports = { use: { trace: 'on' } };
+      export default { use: { trace: 'on' } };
     `,
   }, { workers: 1 }, { PLAYWRIGHT_NO_COPY_PROMPT: 'true' });
 
@@ -336,7 +347,7 @@ test('should work with trace: retain-on-failure', async ({ runInlineTest }, test
   const result = await runInlineTest({
     ...testFiles,
     'playwright.config.ts': `
-      module.exports = { use: { trace: 'retain-on-failure' } };
+      export default { use: { trace: 'retain-on-failure' } };
     `,
   }, { workers: 1 }, { PLAYWRIGHT_NO_COPY_PROMPT: 'true' });
 
@@ -367,7 +378,7 @@ test('should work with trace: on-first-retry', async ({ runInlineTest }, testInf
   const result = await runInlineTest({
     ...testFiles,
     'playwright.config.ts': `
-      module.exports = { use: { trace: 'on-first-retry' } };
+      export default { use: { trace: 'on-first-retry' } };
     `,
   }, { workers: 1, retries: 1 }, { PLAYWRIGHT_NO_COPY_PROMPT: 'true' });
 
@@ -408,7 +419,7 @@ test('should work with trace: on-all-retries', async ({ runInlineTest }, testInf
   const result = await runInlineTest({
     ...testFiles,
     'playwright.config.ts': `
-      module.exports = { use: { trace: 'on-all-retries' } };
+      export default { use: { trace: 'on-all-retries' } };
     `,
   }, { workers: 1, retries: 2 }, { PLAYWRIGHT_NO_COPY_PROMPT: 'true' });
 
@@ -464,7 +475,7 @@ test('should work with trace: retain-on-first-failure', async ({ runInlineTest }
   const result = await runInlineTest({
     ...testFiles,
     'playwright.config.ts': `
-      module.exports = { use: { trace: 'retain-on-first-failure' } };
+      export default { use: { trace: 'retain-on-first-failure' } };
     `,
   }, { workers: 1, retries: 2 }, { PLAYWRIGHT_NO_COPY_PROMPT: 'true' });
 
@@ -515,7 +526,7 @@ test('should work with trace: retain-on-failure-and-retries', async ({ runInline
   const result = await runInlineTest({
     ...testFiles,
     'playwright.config.ts': `
-      module.exports = { use: { trace: 'retain-on-failure-and-retries' } };
+      export default { use: { trace: 'retain-on-failure-and-retries' } };
     `,
   }, { workers: 1, retries: 2 }, { PLAYWRIGHT_NO_COPY_PROMPT: 'true' });
 
@@ -596,7 +607,7 @@ test('error-context should use relative path in location', async ({ runInlineTes
 test('should take screenshot when page is closed in afterEach', async ({ runInlineTest }, testInfo) => {
   const result = await runInlineTest({
     'playwright.config.ts': `
-      module.exports = { use: { screenshot: 'on' } };
+      export default { use: { screenshot: 'on' } };
     `,
     'a.spec.ts': `
       import { test, expect } from '@playwright/test';
